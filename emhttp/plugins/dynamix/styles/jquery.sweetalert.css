@@ -447,6 +447,7 @@ pre#swaltext {
 
     fieldset {
       padding: 0 1rem;
+      min-width: 0; /* wrap long lines instead of widening the box */
     }
   }
 
@@ -476,6 +477,8 @@ pre#swaltext {
 
   pre#swaltext {
     font-size: 1.2rem;
+    overflow-wrap: break-word;
+    white-space: pre-wrap;
   }
 }
 
