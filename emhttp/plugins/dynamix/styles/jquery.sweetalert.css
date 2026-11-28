@@ -447,10 +447,7 @@ pre#swaltext {
 
     fieldset {
       padding: 0 1rem;
-      /* fieldsets can end up outside p.logLine after re-parsing, so wrap long lines here instead of widening the log */
-      min-width: 0;
-      white-space: pre-wrap;
-      overflow-wrap: break-word;
+      min-width: 0; /* wrap long lines instead of widening the box */
     }
   }
 
@@ -480,6 +477,8 @@ pre#swaltext {
 
   pre#swaltext {
     font-size: 1.2rem;
+    overflow-wrap: break-word;
+    white-space: pre-wrap;
   }
 }
 
