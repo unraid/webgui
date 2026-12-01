@@ -140,6 +140,26 @@ function vm_storage_path_allowed($path, bool $allowNamedPools = false) {
 	return false;
 }
 
+function vm_managed_path_allowed($path,$root) {
+	if (!is_string($path) || str_contains($path,"\0") || !str_starts_with($path,$root.'/')
+		|| str_contains($path,'/../') || str_ends_with($path,'/..')) return false;
+	$root = realpath($root);
+	if ($root === false) return false;
+	$candidate = $path;
+	while ($candidate !== '' && $candidate !== '/') {
+		$resolved = realpath($candidate);
+		if ($resolved !== false) return $resolved === $root || str_starts_with($resolved,$root.'/');
+		if (is_link($candidate)) return false;
+		$candidate = dirname($candidate);
+	}
+	return false;
+}
+
+function vm_device_path_allowed($path,$type,$root='/dev') {
+	$resolved = realpath($path);
+	return $resolved !== false && vm_managed_path_allowed($path,$root) && @filetype($resolved) === $type;
+}
+
 function vm_domain_xml_allowed($xml) {
 	$xml = (string)$xml;
 	if ($xml === '' || strlen($xml) > 262144 || preg_match('/<!DOCTYPE|<!ENTITY/i',$xml)) return false;
@@ -151,20 +171,47 @@ function vm_domain_xml_allowed($xml) {
 	if (!$root || $root->localName !== 'domain') return false;
 	foreach ($dom->getElementsByTagName('*') as $node) {
 		$name = $node->localName;
-		if (in_array($name,['commandline','arg','env','hostdev','filesystem'],true)) return false;
+		$parent = $node->parentNode;
+		$parentName = $parent instanceof DOMElement ? $parent->localName : '';
+		if (in_array($name,['commandline','arg','env'],true)) return false;
 		if ($node->namespaceURI === 'http://libvirt.org/schemas/domain/qemu/1.0') return false;
+		if ($name === 'hostdev' && ($parentName !== 'devices' || $node->getAttribute('mode') !== 'subsystem'
+			|| !in_array($node->getAttribute('type'),['usb','pci'],true))) return false;
+		if ($name === 'filesystem' && ($parentName !== 'devices' || $node->getAttribute('type') !== 'mount')) return false;
 		if (in_array($name,['emulator','loader','nvram'],true)) {
 			$value = trim($node->textContent);
-			if ($name === 'emulator' && !preg_match('#\\A/usr/bin/qemu-system-[A-Za-z0-9._-]+\\z#',$value)) return false;
-			if ($name === 'loader' && !preg_match('#\\A/usr/share/(?:OVMF|edk2|qemu)/[A-Za-z0-9._/-]+\\z#',$value)) return false;
-			if ($name === 'nvram' && !vm_storage_path_allowed($value)) return false;
+			if ($name === 'emulator' && $value !== '/usr/local/sbin/qemu'
+				&& !preg_match('#\A/usr/bin/qemu-system-[A-Za-z0-9._-]+\z#',$value)) return false;
+			if ($name === 'loader') {
+				if (!preg_match('#\A(/usr/share/(?:OVMF|edk2|qemu))/[A-Za-z0-9._/-]+\z#',$value,$match)
+					|| !vm_managed_path_allowed($value,$match[1])) return false;
+			}
+			if ($name === 'nvram' && !vm_storage_path_allowed($value,true)
+				&& !vm_managed_path_allowed($value,'/etc/libvirt/qemu/nvram')) return false;
 		}
 		if ($node->hasAttributes()) foreach ($node->attributes as $attribute) {
 			$attributeName = $attribute->localName;
 			$value = trim($attribute->value);
-			if (($attributeName === 'dev' && $name !== 'target') || $attributeName === 'dir' || $attributeName === 'path') return false;
-			if ($attributeName === 'file' && !vm_storage_path_allowed($value)) return false;
-			if ($name === 'disk' && $attributeName === 'type' && $value !== 'file') return false;
+			// Device names and guest mount tags are not host filesystem paths.
+			if ($attributeName === 'dev' && $name !== 'target') {
+				if ($name === 'boot' && $parentName === 'os') {
+					if (!in_array($value,['hd','fd','cdrom','network'],true)) return false;
+				} elseif ($name === 'source' && $parentName === 'disk' && $parent->getAttribute('type') === 'block') {
+					if (!vm_device_path_allowed($value,'block')) return false;
+				} elseif ($name === 'source' && $parentName === 'input' && $parent->getAttribute('type') === 'evdev') {
+					if (!vm_device_path_allowed($value,'char','/dev/input')) return false;
+				} elseif ($name === 'source' && $parentName === 'interface' && $parent->getAttribute('type') === 'direct') {
+					if (!preg_match('/\A[A-Za-z0-9_.:-]{1,15}\z/D',$value)) return false;
+				} else return false;
+			}
+			if ($attributeName === 'dir') {
+				if ($parentName !== 'filesystem' || !in_array($name,['source','target'],true)) return false;
+				if ($name === 'source' && !vm_storage_path_allowed($value,true)) return false;
+			}
+			if ($attributeName === 'path' && !($name === 'binary' && $parentName === 'filesystem'
+				&& $value === '/usr/libexec/virtiofsd')) return false;
+			if ($attributeName === 'file' && !vm_storage_path_allowed($value,true)) return false;
+			if ($name === 'disk' && $attributeName === 'type' && !in_array($value,['file','block'],true)) return false;
 		}
 	}
 	foreach ($dom->getElementsByTagName('disk') as $disk) {
@@ -174,7 +221,12 @@ function vm_domain_xml_allowed($xml) {
 			if ($disk->getAttribute('device') !== 'cdrom') return false;
 			continue;
 		}
-		if (!$source->hasAttribute('file') || $source->attributes->length !== 1 || !vm_storage_path_allowed($source->getAttribute('file'))) return false;
+		$type = $disk->getAttribute('type');
+		if ($type === 'file') {
+			if (!$source->hasAttribute('file') || !vm_storage_path_allowed($source->getAttribute('file'),true)) return false;
+		} elseif ($type === 'block') {
+			if (!$source->hasAttribute('dev') || !vm_device_path_allowed($source->getAttribute('dev'),'block')) return false;
+		} else return false;
 	}
 	return true;
 }
