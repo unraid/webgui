@@ -380,6 +380,17 @@ function filter_url($url) {
   return($new_url);
 }
 
+// Select the same FILE entries for validation and execution.
+function plugin_file_applies($file, $method, $version) {
+  $attributes = $file->attributes();
+  $methods = isset($attributes->Method) ? preg_split('/\s+/', trim((string)$attributes->Method)) : ['install'];
+  if (!in_array($method, $methods, true)) return false;
+  $min = (string)$attributes->Min;
+  $max = (string)$attributes->Max;
+  return ($min === '' || version_compare($version, $min, '>='))
+    && ($max === '' || version_compare($version, $max, '<='));
+}
+
 // Interpret a plugin file
 // Returns TRUE if success, else FALSE and fills in error string.
 //
@@ -415,6 +426,22 @@ function plugin($method, $plugin_file, &$error) {
     return $xml->ALERT ? trim($xml->ALERT) : false;
   }
 
+  // An accepted install must also have verifiable removal payloads. Check their
+  // metadata now, without downloading or executing removal-only files.
+  if (in_array($method, ['install', 'validate', 'remove'], true)) {
+    $operations = $method === 'remove' ? ['remove'] : ['install', 'remove'];
+    foreach ($xml->FILE as $file) {
+      $applicable = false;
+      foreach ($operations as $operation) {
+        if (plugin_file_applies($file, $operation, $check_version)) $applicable = true;
+      }
+      if ($applicable && $file->URL && !preg_match('/\A[0-9a-f]{64}\z/Di', trim((string)$file->SHA256))) {
+        $error = 'external file requires a SHA256 value';
+        return false;
+      }
+    }
+  }
+
   // validate plugin download without installation
   if ($method  == 'validate') {
     $name = tempnam('/tmp', 'validate-plugin-');
@@ -422,7 +449,7 @@ function plugin($method, $plugin_file, &$error) {
       $error = "unable to create validation temporary file";
       return false;
     }
-    foreach ($xml->FILE as $file) if ($file->URL) {
+    foreach ($xml->FILE as $file) if ($file->URL && plugin_file_applies($file, 'install', $check_version)) {
       $sha256 = strtolower(trim((string)$file->SHA256));
       if (!preg_match('/\A[0-9a-f]{64}\z/D',$sha256)) {
         $error = 'external file requires a SHA256 value';
@@ -457,24 +484,9 @@ function plugin($method, $plugin_file, &$error) {
   $current_file = 0;
   foreach ($xml->FILE as $file) {
     $current_file++;
-    // skip if not our $method
-    if (isset($file->attributes()->Method)) {
-      if (!in_array($method, explode(" ", $file->attributes()->Method))) continue;
-    } elseif ($method != 'install') continue;
     $name = $file->attributes()->Name ?: '';
-    // bergware - check Unraid version dependency (if present)
-    $min = $file->attributes()->Min;
-    if ($min && version_compare($check_version,$min,'<')) {
-      if (!$download_only) {
-        write("plugin: skipping: ".basename($name)." - Unraid version too low, requires at least version $min\n");
-      }
-      continue;
-    }
-    $max = $file->attributes()->Max;
-    if ($max && version_compare($check_version,$max,'>')) {
-      if (!$download_only) {
-        write("plugin: skipping: ".basename($name)." - Unraid version too high, requires at most version $max\n");
-      }
+    if (!plugin_file_applies($file, $method, $check_version)) {
+      if (!$download_only) write("plugin: skipping: ".basename($name)." - not applicable to $method on Unraid $check_version\n");
       continue;
     }
     if ($file->URL && !preg_match('/\A[0-9a-f]{64}\z/Di',trim((string)$file->SHA256))) {
