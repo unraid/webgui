@@ -62,6 +62,7 @@ function destroyCommands() {
 $root = sys_get_temp_dir().'/helpers-rmdir-'.bin2hex(random_bytes(6));
 mkdir($root);
 $target = $root."/VM's directory";
+$protectedRoot = $root.'/protected-root';
 $sibling = $root.'/other-vm.img';
 file_put_contents($sibling, 'another VM disk');
 try {
@@ -71,6 +72,19 @@ try {
   expect(destroyCommands() === [], 'An ordinary directory must never destroy its containing dataset.');
   expect(!is_dir($target) && file_get_contents($sibling) === 'another VM disk', 'Remove only the empty VM directory.');
   expect($result['rtncode'] === 0, 'Ordinary-directory removal must report success.');
+
+  // VM Manager has already removed a vdisk stored directly in this empty root.
+  // Neither a pool nor a top-level share dataset belongs to that VM.
+  mkdir($protectedRoot);
+  foreach (['cache/share-root', 'cache'] as $protectedDataset) {
+    $commands = [];
+    $lookupOutput = [$protectedDataset."\t".$protectedRoot];
+    $result = my_rmdir($protectedRoot);
+    expect(destroyCommands() === [], 'A pool or share root must never be destroyed: '.$protectedDataset);
+    expect(is_dir($protectedRoot), 'The pool or share root must remain mounted: '.$protectedDataset);
+    expect($result['rtncode'] === 0 && $result['dataset'] === $protectedDataset,
+      'Protected roots must report success without deletion: '.$protectedDataset);
+  }
 
   mkdir($target);
   $commands = [];
@@ -148,6 +162,7 @@ try {
   if (is_link($root.'/alias')) unlink($root.'/alias');
   if (is_file($target.'/keep.img')) unlink($target.'/keep.img');
   if (is_dir($target)) rmdir($target);
+  if (is_dir($protectedRoot)) rmdir($protectedRoot);
   unlink($sibling);
   rmdir($root);
 }
