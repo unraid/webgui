@@ -468,7 +468,8 @@ build_locations(){
 	# websocket proxy
 	#
 	# The parent auth scope also runs auth-request.php, which limits the captured
-	# port to an active VM graphics endpoint.
+	# port to a direct graphics declaration in running VM XML.
+	# This does not identify the process listening on that port.
 	location ~ "^/wsproxy/(5[7-9][0-9]{2})/$" {
 	    proxy_read_timeout 3600;
 	    proxy_pass http://127.0.0.1:$1;

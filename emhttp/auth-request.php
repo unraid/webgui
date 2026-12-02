@@ -54,27 +54,25 @@ function isWebComponentsRequest(string $requestUri): bool {
  */
 function wsproxy_ports_from_xml(string $xml): array {
   $ports = [];
-  if (!preg_match_all('/<graphics\b([^>]*)>/i', $xml, $graphicsMatches)) {
-    return [];
-  }
+  if (preg_match('/<!DOCTYPE|<!ENTITY/i', $xml)) return [];
+  $document = new DOMDocument();
+  $document->resolveExternals = false;
+  $document->substituteEntities = false;
+  if (!@$document->loadXML($xml, LIBXML_NONET | LIBXML_NOBLANKS)) return [];
+  $xpath = new DOMXPath($document);
 
-  foreach ($graphicsMatches[1] as $attributes) {
-    if (!preg_match('/\btype\s*=\s*([\'\"])([^\'\"]+)\1/i', $attributes, $typeMatch)) {
-      continue;
-    }
-
-    $portAttribute = match (strtolower($typeMatch[2])) {
+  // Only direct, unnamespaced device declarations describe libvirt graphics.
+  foreach ($xpath->query('/domain/devices/graphics') as $graphics) {
+    $portAttribute = match ($graphics->getAttribute('type')) {
       'vnc' => 'websocket',
       'spice' => 'port',
       default => null,
     };
-    if ($portAttribute === null) {
-      continue;
-    }
+    if ($portAttribute === null) continue;
 
-    $portPattern = '/\b' . $portAttribute . '\s*=\s*([\'\"])(-?\d+)\1/i';
-    if (preg_match($portPattern, $attributes, $portMatch)) {
-      $port = (int)$portMatch[2];
+    $value = $graphics->getAttribute($portAttribute);
+    if (preg_match('/\A[0-9]+\z/D', $value)) {
+      $port = (int)$value;
       $minimumPort = $portAttribute === 'websocket' ? 5700 : 5900;
       $maximumPort = $portAttribute === 'websocket' ? 5899 : 5999;
       if ($port >= $minimumPort && $port <= $maximumPort) {
