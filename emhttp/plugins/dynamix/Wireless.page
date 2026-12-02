@@ -171,7 +171,8 @@ function manage_wifi(ssid,task) {
   }
   if (ssid) {
     $.post('/webGui/include/Wireless.php',{cmd:'join',ssid:ssid,task:task},function(text) {
-      swal({title:decodeURIComponent(ssid),text:text,animation:'none',html:true,confirmButtonText:"_(Join this network)_",showCancelButton:true,cancelButtonText:"_(Cancel)_"},function(join){
+      var title = $('<span>').text(decodeURIComponent(ssid)).html();
+      swal({title:title,text:text,animation:'none',html:true,confirmButtonText:"_(Join this network)_",showCancelButton:true,cancelButtonText:"_(Cancel)_"},function(join){
         if (join) $('form[name=wifi]').submit();
       });
     });
