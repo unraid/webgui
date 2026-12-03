@@ -275,7 +275,7 @@ function task_resolve($cmd) {
   foreach (glob("$docroot/plugins/*/scripts", GLOB_NOSORT) as $path) {
     if ($name = realpath("$path/$command")) break;
   }
-  if (!$command || !$name || strncmp($name,$path,strlen($path))!==0) return null;
+  if (!$command || !$name || !str_starts_with($name,realpath($path).'/') || !is_file($name) || !is_executable($name)) return null;
   return [$name, $args];
 }
 

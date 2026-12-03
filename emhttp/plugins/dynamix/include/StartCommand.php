@@ -38,7 +38,7 @@ foreach (glob("$docroot/plugins/*/scripts",GLOB_NOSORT) as $path) {
 }
 
 $pid = 0; // preset to not started
-if ($command && $name && strncmp($name,$path,strlen($path))===0) {
+if ($command && $name && str_starts_with($name,realpath($path).'/') && is_file($name) && is_executable($name)) {
   $commandLine = shell_command_line($name, $args);
   if ($commandLine === null) die((string)$pid);
   if (isset($_POST['pid'])) {
