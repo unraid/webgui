@@ -15,8 +15,7 @@ function assertNotContainsText(string $needle, string $haystack, string $message
 $source = file_get_contents(dirname(__DIR__).'/emhttp/plugins/dynamix.apcupsd/include/update.apcupsd.php');
 if ($source === false) throw new RuntimeException('Could not read update.apcupsd.php.');
 
-assertContainsText("escapeshellarg(\$expression)", $source, 'APC UPS replacement expressions must be quoted as one shell argument.');
-assertContainsText("escapeshellarg(\$conf)", $source, 'The APC UPS configuration path must be quoted.');
+assertContainsText("proc_open(['sed', '-i', '-e', \$expression, \$conf]", $source, 'APC UPS replacement expressions and paths must be passed directly to sed.');
 assertContainsText("preg_replace('/[\\r\\n]/'", $source, 'APC UPS values must stay on one configuration line.');
 assertContainsText("apcupsd_set('DEVICE', \$new['DEVICE'], \$conf);", $source, 'The device value must use the safe replacement helper.');
 assertNotContainsText("str_replace(\"'\",\"\\\\'\",\$new['DEVICE'])", $source, 'The old shell-quote workaround must not be used.');

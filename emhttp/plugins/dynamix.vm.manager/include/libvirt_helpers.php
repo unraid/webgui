@@ -1823,9 +1823,15 @@ class Array2XML {
 
 		if ($storage == "default") $clonedir = $domain_cfg['DOMAINDIR'].$clone; else $clonedir = str_replace('/mnt/user/', "/mnt/$storage/", $domain_cfg['DOMAINDIR']).$clone;
 		$cloneroot = $storage == "default" ? $domain_cfg['DOMAINDIR'] : str_replace('/mnt/user/', "/mnt/$storage/", $domain_cfg['DOMAINDIR']);
-		if (!vm_clone_target_is_contained($cloneroot, $clonedir)) return false;
+		if (!vm_clone_target_is_contained($cloneroot, $clonedir)) {
+			write("addLog\0".htmlspecialchars(_("Clone directory is outside the VM domain directory")));
+			return false;
+		}
 		foreach ($file_clone as $disk) {
-			if (!vm_clone_target_is_contained($cloneroot, $disk['target'])) return false;
+			if (!vm_clone_target_is_contained($cloneroot, $disk['target'])) {
+			write("addLog\0".htmlspecialchars(_("Clone disk target is outside the VM domain directory")));
+			return false;
+		}
 		}
 		if (!is_dir($clonedir)) {
 			my_mkdir($clonedir,0777,true);
@@ -1845,7 +1851,10 @@ class Array2XML {
 			}
 
 			$copyroot = !empty($sourcerealdisk) ? str_replace('/mnt/user/', "/mnt/$sourcerealdisk/", $cloneroot) : $cloneroot;
-			if (!vm_clone_target_is_contained($copyroot, $reptgt)) return false;
+			if (!vm_clone_target_is_contained($copyroot, $reptgt)) {
+			write("addLog\0".htmlspecialchars(_("Disk copy target is outside the VM domain directory")));
+			return false;
+		}
 			$refresult = getFilesystemAndReflinkMode($repsrc);
 			$refcmdaction = $refresult['reflink_mode'];
 			$refcmdfs = $refresult['filesystem'];
