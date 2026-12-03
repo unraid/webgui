@@ -11,16 +11,44 @@
  */
 ?>
 <?
-$cfg = '/boot/config/network-rules.cfg';
-foreach ($_POST as $name => $mac) {
-  if (!preg_match('/^eth\d+$/', (string)$name)) continue;
-  if (!preg_match('/^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$/', (string)$mac)) continue;
-  $row = exec('grep -n -- '.escapeshellarg($mac).' '.escapeshellarg($cfg).'|cut -d: -f1');
-  if (ctype_digit((string)$row) && (int)$row > 0) {
-    $expression = (int)$row.'s/(NAME=")[^\"]+/\\1'.$name.'/';
-    exec('sed -ri '.escapeshellarg($expression).' '.escapeshellarg($cfg));
+// Prepare all assignments before writing so an invalid row cannot leave a partial swap.
+function network_rules_update($rules, $assignments) {
+  $rows = explode("\n", $rules);
+  $inventory = [];
+  foreach ($rows as $index => $row) {
+    if (preg_match('/^SUBSYSTEM==.*ATTR\{address\}=="([0-9a-f:]+)".*NAME="(eth[A-Za-z0-9_.-]{0,12})"/i', $row, $match)) {
+      $inventory[strtolower($match[1])] = $index;
+    }
   }
+  $updates = [];
+  foreach ($assignments as $name => $mac) {
+    if (!str_starts_with((string)$name, 'eth')) continue;
+    if (!preg_match('/^eth[A-Za-z0-9_.-]{0,12}$/D', $name) || !is_string($mac) ||
+        !preg_match('/^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$/D', $mac)) return null;
+    $mac = strtolower($mac);
+    if (!isset($inventory[$mac]) || isset($updates[$mac])) return null;
+    $updates[$mac] = $name;
+  }
+  foreach ($updates as $mac => $name) {
+    $index = $inventory[$mac];
+    $rows[$index] = preg_replace('/NAME="[^"]*"/', 'NAME="'.$name.'"', $rows[$index]);
+  }
+  // Every configured editable interface must still have a distinct name after the update.
+  $names = [];
+  foreach ($inventory as $index) {
+    preg_match('/NAME="([^"]*)"/', $rows[$index], $match);
+    if (isset($names[$match[1]])) return null;
+    $names[$match[1]] = true;
+  }
+  return implode("\n", $rows);
 }
-touch('/tmp/network-rules.tmp');
+
+$cfg = '/boot/config/network-rules.cfg';
+$rules = @file_get_contents($cfg);
+$updated = $rules === false ? null : network_rules_update($rules, $_POST);
+if ($updated !== null) {
+  file_put_contents_atomic($cfg, $updated);
+  touch('/tmp/network-rules.tmp');
+}
 $save = false;
 ?>
