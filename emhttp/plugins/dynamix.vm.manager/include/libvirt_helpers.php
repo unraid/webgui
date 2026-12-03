@@ -1698,8 +1698,28 @@ class Array2XML {
 		return $copypaste;
 	}
 
+	// Resolve an existing destination ancestor before any clone directory or disk is written.
+	function vm_clone_target_is_contained($root, $target) {
+		if (preg_match('~(?:^|/)\.\.(?:/|$)~', $target)) return false;
+		$root = realpath($root);
+		if ($root === false) return false;
+		$ancestor = $target;
+		while (!file_exists($ancestor) && !is_link($ancestor)) {
+			$parent = dirname($ancestor);
+			if ($parent === $ancestor) return false;
+			$ancestor = $parent;
+		}
+		$resolved = realpath($ancestor);
+		return $resolved !== false && ($resolved === $root || str_starts_with($resolved, rtrim($root, '/').'/'));
+	}
+
 	function vm_clone($vm, $clone ,$overwrite,$start,$edit, $free, $waitID, $regenmac) {
 		global $lv,$domain_cfg,$arrDisplayOptions;
+		if (!is_string($clone) || $clone === '' || in_array($clone, ['.', '..'], true) ||
+			preg_match('~[\x00-\x1f\x7f/\\\\]~', $clone)) {
+			write("addLog\0".htmlspecialchars(_("Invalid clone name")));
+			return false;
+		}
 		/*
 			Clone.
 
@@ -1802,6 +1822,11 @@ class Array2XML {
 			}
 
 		if ($storage == "default") $clonedir = $domain_cfg['DOMAINDIR'].$clone; else $clonedir = str_replace('/mnt/user/', "/mnt/$storage/", $domain_cfg['DOMAINDIR']).$clone;
+		$cloneroot = $storage == "default" ? $domain_cfg['DOMAINDIR'] : str_replace('/mnt/user/', "/mnt/$storage/", $domain_cfg['DOMAINDIR']);
+		if (!vm_clone_target_is_contained($cloneroot, $clonedir)) return false;
+		foreach ($file_clone as $disk) {
+			if (!vm_clone_target_is_contained($cloneroot, $disk['target'])) return false;
+		}
 		if (!is_dir($clonedir)) {
 			my_mkdir($clonedir,0777,true);
 		}
@@ -1819,6 +1844,8 @@ class Array2XML {
 			$repsrc = str_replace('/mnt/user/', "/mnt/$sourcerealdisk/", $source);
 			}
 
+			$copyroot = !empty($sourcerealdisk) ? str_replace('/mnt/user/', "/mnt/$sourcerealdisk/", $cloneroot) : $cloneroot;
+			if (!vm_clone_target_is_contained($copyroot, $reptgt)) return false;
 			$refresult = getFilesystemAndReflinkMode($repsrc);
 			$refcmdaction = $refresult['reflink_mode'];
 			$refcmdfs = $refresult['filesystem'];
