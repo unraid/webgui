@@ -2064,8 +2064,14 @@ class Array2XML {
 		return true;
 	}
 
+	function vm_snapshot_name_valid($name) {
+		return is_string($name) && $name !== '' && !in_array($name, ['.', '..'], true) &&
+			!preg_match('~[\x00-\x1f\x7f/\\\\]~', $name);
+	}
+
 	function vm_snapshot($vm,$snapshotname, $snapshotdescinput, $free = "yes", $method = "QEMU",  $memorysnap = "yes") {
 		global $lv;
+		if ($snapshotname !== "--generate" && !vm_snapshot_name_valid($snapshotname)) return ["error" => "Invalid snapshot name"];
 		$logging = true;
 		#Get State
 		$res = $lv->get_domain_by_name($vm);
@@ -2081,7 +2087,7 @@ class Array2XML {
 		$diskspec = "";
 		$capacity = 0;
 		if ($snapshotname == "--generate") $name= "S".date("YmdHis"); else $name=$snapshotname;
-		if ($snapshotdescinput != "") $snapshotdesc = " --description '$snapshotdescinput'";
+		$snapshotdesc = $snapshotdescinput !== "" ? " --description ".escapeshellarg($snapshotdescinput) : "";
 
 		foreach($disks as $disk)   {
 			$file = $disk["file"];
@@ -2096,11 +2102,11 @@ class Array2XML {
 			$filenew = $dirpath.'/'.$pathinfo["filename"].'.'.$name.'qcow2';
 			switch ($method) {
 			case "QEMU" :
-				$diskspec .= " --diskspec '".$disk["device"]."',snapshot=external,file='".$filenew."'";
+				$diskspec .= " --diskspec ".escapeshellarg(str_replace(",", ",,", $disk["device"]).",snapshot=external,file=".str_replace(",", ",,", $filenew));
 				break;
 			case "ZFS":
 			case "BTRFS":
-				$diskspec .= " --diskspec '".$disk["device"]."',snapshot=manual ";
+				$diskspec .= " --diskspec ".escapeshellarg(str_replace(",", ",,", $disk["device"]).",snapshot=manual");
 			}
 			$capacity = $capacity + $disk["capacity"];
 		}
@@ -2109,8 +2115,8 @@ class Array2XML {
 		$mem = $lv->domain_get_memory_stats($vm);
 		$memory = $mem[6];
 
-		if ($memorysnap == "yes") $memspec = ' --memspec "'.$dirpath.'/memory'.$name.'.mem",snapshot=external'; else $memspec = "";
-		$cmdstr = "virsh snapshot-create-as '$vm' --name '$name' $snapshotdesc  --atomic";
+		if ($memorysnap == "yes") $memspec = " --memspec ".escapeshellarg(str_replace(",", ",,", $dirpath."/memory".$name.".mem").",snapshot=external"); else $memspec = "";
+		$cmdstr = "virsh snapshot-create-as --domain ".escapeshellarg($vm)." --name ".escapeshellarg($name).$snapshotdesc." --atomic";
 
 		if ($state == "running" & $memorysnap == "yes") {
 			$cmdstr .= " --live ".$memspec.$diskspec;
@@ -2133,7 +2139,7 @@ class Array2XML {
 
 		$xmlfile = $dirpath."/".$name.".running";
 		if ($logging) qemu_log($vm,"Save XML if state is running current $state");
-		if ($state == "running") exec("virsh dumpxml '$vm' > ".escapeshellarg($xmlfile),$outxml,$rtnxml);
+		if ($state == "running") exec("virsh dumpxml --domain ".escapeshellarg($vm)." > ".escapeshellarg($xmlfile),$outxml,$rtnxml);
 
 		$output= [];
 		if ($logging) qemu_log($vm,"snap method $method");
@@ -2141,8 +2147,8 @@ class Array2XML {
 		case "ZFS":
 			# Create ZFS Snapshot
 			if ($state == "running") exec($cmdstr." 2>&1",$output,$return);
-			$zfsdataset = trim(shell_exec("zfs list -H -o name -r $dirpath"));
-			$fssnapcmd = " zfs snapshot $zfsdataset@$name";
+			$zfsdataset = trim(shell_exec("zfs list -H -o name -r ".escapeshellarg($dirpath)));
+			$fssnapcmd = "zfs snapshot ".escapeshellarg($zfsdataset."@".$name);
 			if ($logging) qemu_log($vm,"zfs snap: $fssnapcmd");
 			shell_exec($fssnapcmd);
 			# if running resume.
@@ -2174,6 +2180,7 @@ class Array2XML {
 	}
 
 		function vm_revert($vm, $snap="--current",$action="no",$actionmeta = 'yes',$dryrun = false) {
+		if (!vm_snapshot_name_valid($snap)) return ["error" => "Invalid snapshot name"];
 		global $lv;
 		$logging = true;
 		$snapslist= getvmsnapshots($vm);
@@ -2271,8 +2278,8 @@ class Array2XML {
 			}
 			if ($oldmethod == "ZFS") {
 			# Rollback ZFS Snapshot
-			$zfsdataset = trim(shell_exec("zfs list -H -o name -r ".transpose_user_path($primarypath)));
-			$fssnapcmd = " zfs destroy $zfsdataset@$name";
+			$zfsdataset = trim(shell_exec("zfs list -H -o name -r ".escapeshellarg(transpose_user_path($primarypath))));
+			$fssnapcmd = "zfs destroy ".escapeshellarg($zfsdataset."@".$name);
 			if (!$dryrun) shell_exec($fssnapcmd); else echo "old $fssnapcmd\n";
 			if ($logging) qemu_log($vm,"old $fssnapcmd");
 			}
@@ -2294,14 +2301,14 @@ class Array2XML {
 		if ($method == "ZFS") {
 			if (!isset($primarypath)) $primarypath = $snapslist[$snap]['primarypath'];
 
-			$zfsdataset = trim(shell_exec("zfs list -H -o name -r ".transpose_user_path($primarypath)));
+			$zfsdataset = trim(shell_exec("zfs list -H -o name -r ".escapeshellarg(transpose_user_path($primarypath))));
 			if ($dryrun) {
 				var_dump(transpose_user_path($primarypath));
 			}
-			$fssnapcmd = " zfs rollback $zfsdataset@$snap";
+			$fssnapcmd = "zfs rollback ".escapeshellarg($zfsdataset."@".$snap);
 			if (!$dryrun) shell_exec($fssnapcmd); else echo "$fssnapcmd\n";
 			if ($logging) qemu_log($vm,"$fssnapcmd");
-			$fssnapcmd = " zfs destroy $zfsdataset@$snap";
+			$fssnapcmd = "zfs destroy ".escapeshellarg($zfsdataset."@".$snap);
 			if (!$dryrun) shell_exec($fssnapcmd); else echo "$fssnapcmd\n";
 			if ($logging) qemu_log($vm,"$fssnapcmd");
 		}
@@ -2404,6 +2411,7 @@ class Array2XML {
 	}
 
 	function vm_snapremove($vm, $snap) {
+		if (!vm_snapshot_name_valid($snap)) return ["error" => "Invalid snapshot name"];
 		global $lv;
 		$snapslist= getvmsnapshots($vm);
 		$res = $lv->get_domain_by_name($vm);
@@ -2514,7 +2522,7 @@ OPTIONS
 
 		foreach($disks as $disk)   {
 			$path = $disk['file'];
-			$cmdstr = "virsh blockcommit '$vm' --path '$path' --verbose ";
+			$cmdstr = "virsh blockcommit --domain ".escapeshellarg($vm)." --path ".escapeshellarg($path)." --verbose ";
 			if ($pivot == "yes") $cmdstr .= " --pivot ";
 			if ($action == "yes") $cmdstr .= " --delete ";
 			# Process disks and update path.
@@ -2528,7 +2536,7 @@ OPTIONS
 					if ($diskname != $disk['device']) continue;
 					$basepath = $snapdisk["source"]["@attributes"]["file"];
 					}
-				if ($basepath != "") $cmdstr .= " --base '$basepath' ";
+				if ($basepath != "") $cmdstr .= " --base ".escapeshellarg($basepath)." ";
 			}
 			if ($top != "--top" && $top !="")  {
 				#get file name from  snapshot.
@@ -2539,7 +2547,7 @@ OPTIONS
 					if ($diskname != $disk['device']) continue;
 					$toppath = $snapdisk["source"]["@attributes"]["file"];
 					}
-				if ($toppath != "") $cmdstr .= " --top '$toppath' ";
+				if ($toppath != "") $cmdstr .= " --top ".escapeshellarg($toppath)." ";
 			}
 
 			$error = execCommand_nchan($cmdstr,$path);
@@ -2624,7 +2632,7 @@ OPTIONS
 	foreach($disks as $disk)   {
 	$path = $disk['file'];
 
-	$cmdstr = "virsh blockpull '$vm' --path '$path' --verbose --wait ";
+	$cmdstr = "virsh blockpull --domain ".escapeshellarg($vm)." --path ".escapeshellarg($path)." --verbose --wait ";
 	# Process disks and update path.
 	$snapdisks=($snapslist[$snap]['disks']);
 	if ($base != "--base" && $base != "") {
@@ -2636,10 +2644,13 @@ OPTIONS
 			if ($diskname != $disk['device']) continue;
 			$basepath = $snapdisk["source"]["@attributes"]["file"];
 			}
-		if ($basepath != "") $cmdstr .= " --base '$basepath' ";
+		if ($basepath != "") $cmdstr .= " --base ".escapeshellarg($basepath)." ";
 	}
 
-	if ($action) $cmdstr .= " $action ";
+	if (trim($action) !== "") {
+		if (!in_array($action, ["--async", "--keep-relative", "--wait"], true)) return ["error" => "Invalid block pull option"];
+		$cmdstr .= " ".$action;
+	}
 
 	$error = execCommand_nchan($cmdstr,$path);
 
