@@ -472,7 +472,7 @@ build_locations(){
 	# This does not identify the process listening on that port.
 	location ~ "^/wsproxy/(5[7-9][0-9]{2})/$" {
 	    proxy_read_timeout 3600;
-	    proxy_pass http://127.0.0.1:$1;
+	    proxy_pass http://127.0.0.1:$1/;
 	    proxy_http_version 1.1;
 	    proxy_set_header Host $host;
 	    proxy_set_header Upgrade $http_upgrade;
