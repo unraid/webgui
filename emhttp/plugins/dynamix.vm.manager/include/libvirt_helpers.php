@@ -1835,6 +1835,10 @@ class Array2XML {
 		}
 		if (!is_dir($clonedir)) {
 			my_mkdir($clonedir,0777,true);
+			if (!is_dir($clonedir)) {
+				write("addLog\0".htmlspecialchars(_("Unable to create clone directory")));
+				return false;
+			}
 		}
 		write("addLog\0".htmlspecialchars(_("Checking for image files")));
 		if ($file_exists && $overwrite != "yes") { write("addLog\0".htmlspecialchars(_("New image file names exist and Overwrite is not allowed")));  return( false); }
