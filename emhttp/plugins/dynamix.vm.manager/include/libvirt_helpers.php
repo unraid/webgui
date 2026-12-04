@@ -2077,14 +2077,15 @@ class Array2XML {
 		return true;
 	}
 
-	function vm_snapshot_name_valid($name) {
-		return is_string($name) && $name !== '' && !in_array($name, ['.', '..'], true) &&
-			!preg_match('~[\x00-\x1f\x7f/\\\\]~', $name);
+	function vm_snapshot_name_valid($name, $method = 'QEMU') {
+		if (!is_string($name) || $name === '' || in_array($name, ['.', '..'], true) ||
+			preg_match('~[\x00-\x1f\x7f/\\\\]~', $name)) return false;
+		return $method !== 'ZFS' || (strlen($name) <= 255 && preg_match('/^[A-Za-z0-9_.: -]+$/D', $name));
 	}
 
 	function vm_snapshot($vm,$snapshotname, $snapshotdescinput, $free = "yes", $method = "QEMU",  $memorysnap = "yes") {
 		global $lv;
-		if ($snapshotname !== "--generate" && !vm_snapshot_name_valid($snapshotname)) return ["error" => "Invalid snapshot name"];
+		if ($snapshotname !== "--generate" && !vm_snapshot_name_valid($snapshotname, $method)) return ["error" => "Invalid snapshot name"];
 		$logging = true;
 		#Get State
 		$res = $lv->get_domain_by_name($vm);
@@ -2159,13 +2160,27 @@ class Array2XML {
 		switch ($method) {
 		case "ZFS":
 			# Create ZFS Snapshot
-			if ($state == "running") exec($cmdstr." 2>&1",$output,$return);
-			$zfsdataset = trim(shell_exec("zfs list -H -o name -r ".escapeshellarg($dirpath)));
-			$fssnapcmd = "zfs snapshot ".escapeshellarg($zfsdataset."@".$name);
+			if ($state == "running") {
+				exec($cmdstr." 2>&1",$output,$return);
+				if ($return !== 0) {
+					$lv->domain_resume($vm);
+					return ['error' => _("Unable to prepare VM snapshot")];
+				}
+			}
+			$datasets = [];
+			exec("zfs list -H -o name ".escapeshellarg($dirpath)." 2>&1", $datasets, $return);
+			$zfsdataset = $return === 0 ? trim($datasets[0] ?? '') : '';
+			$snapshot = $zfsdataset."@".$name;
+			if ($zfsdataset === '' || strlen($snapshot) > 255) {
+				if ($state == "running") $lv->domain_resume($vm);
+				return ['error' => _("Unable to resolve ZFS snapshot dataset")];
+			}
+			$fssnapcmd = "zfs snapshot ".escapeshellarg($snapshot);
 			if ($logging) qemu_log($vm,"zfs snap: $fssnapcmd");
-			shell_exec($fssnapcmd);
-			# if running resume.
+			exec($fssnapcmd." 2>&1", $output, $return);
+			# if running resume, including when snapshot creation failed.
 			if ($state == "running") $lv->domain_resume($vm);
+			if ($return !== 0) return ['error' => _("Unable to create ZFS snapshot")];
 			break;
 		case "BTRFS":
 			# Create BTRFS Snapshot
@@ -2176,7 +2191,7 @@ class Array2XML {
 			exec($cmdstr." 2>&1",$output,$return);
 		}
 
-		if (strpos(" ".$output[0],"error") ) {
+		if (strpos(" ".($output[0] ?? ''),"error") ) {
 			$arrResponse =  ['error' => substr($output[0],6) ];
 			if ($logging) qemu_log($vm,"Error");
 		} else {
