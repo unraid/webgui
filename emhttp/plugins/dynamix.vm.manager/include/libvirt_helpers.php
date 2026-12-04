@@ -1698,8 +1698,28 @@ class Array2XML {
 		return $copypaste;
 	}
 
+	// Resolve an existing destination ancestor before any clone directory or disk is written.
+	function vm_clone_target_is_contained($root, $target) {
+		if (preg_match('~(?:^|/)\.\.(?:/|$)~', $target)) return false;
+		$root = realpath($root);
+		if ($root === false) return false;
+		$ancestor = $target;
+		while (!file_exists($ancestor) && !is_link($ancestor)) {
+			$parent = dirname($ancestor);
+			if ($parent === $ancestor) return false;
+			$ancestor = $parent;
+		}
+		$resolved = realpath($ancestor);
+		return $resolved !== false && ($resolved === $root || str_starts_with($resolved, rtrim($root, '/').'/'));
+	}
+
 	function vm_clone($vm, $clone ,$overwrite,$start,$edit, $free, $waitID, $regenmac) {
 		global $lv,$domain_cfg,$arrDisplayOptions;
+		if (!is_string($clone) || $clone === '' || in_array($clone, ['.', '..'], true) ||
+			preg_match('~[\x00-\x1f\x7f/\\\\]~', $clone)) {
+			write("addLog\0".htmlspecialchars(_("Invalid clone name")));
+			return false;
+		}
 		/*
 			Clone.
 
@@ -1802,8 +1822,23 @@ class Array2XML {
 			}
 
 		if ($storage == "default") $clonedir = $domain_cfg['DOMAINDIR'].$clone; else $clonedir = str_replace('/mnt/user/', "/mnt/$storage/", $domain_cfg['DOMAINDIR']).$clone;
+		$cloneroot = $storage == "default" ? $domain_cfg['DOMAINDIR'] : str_replace('/mnt/user/', "/mnt/$storage/", $domain_cfg['DOMAINDIR']);
+		if (!vm_clone_target_is_contained($cloneroot, $clonedir)) {
+			write("addLog\0".htmlspecialchars(_("Clone directory is outside the VM domain directory")));
+			return false;
+		}
+		foreach ($file_clone as $disk) {
+			if (!vm_clone_target_is_contained($cloneroot, $disk['target'])) {
+			write("addLog\0".htmlspecialchars(_("Clone disk target is outside the VM domain directory")));
+			return false;
+		}
+		}
 		if (!is_dir($clonedir)) {
 			my_mkdir($clonedir,0777,true);
+			if (!is_dir($clonedir)) {
+				write("addLog\0".htmlspecialchars(_("Unable to create clone directory")));
+				return false;
+			}
 		}
 		write("addLog\0".htmlspecialchars(_("Checking for image files")));
 		if ($file_exists && $overwrite != "yes") { write("addLog\0".htmlspecialchars(_("New image file names exist and Overwrite is not allowed")));  return( false); }
@@ -1819,10 +1854,15 @@ class Array2XML {
 			$repsrc = str_replace('/mnt/user/', "/mnt/$sourcerealdisk/", $source);
 			}
 
+			$copyroot = !empty($sourcerealdisk) ? str_replace('/mnt/user/', "/mnt/$sourcerealdisk/", $cloneroot) : $cloneroot;
+			if (!vm_clone_target_is_contained($copyroot, $reptgt)) {
+			write("addLog\0".htmlspecialchars(_("Disk copy target is outside the VM domain directory")));
+			return false;
+		}
 			$refresult = getFilesystemAndReflinkMode($repsrc);
 			$refcmdaction = $refresult['reflink_mode'];
 			$refcmdfs = $refresult['filesystem'];
-			$cmdstr = "cp --reflink=$refcmdaction '$repsrc' '$reptgt'";
+			$cmdstr = "cp --reflink=".escapeshellarg($refcmdaction)." ".escapeshellarg($repsrc)." ".escapeshellarg($reptgt);
 			write("addLog\0".htmlspecialchars(_("Reflink Action")." ".$refcmdaction." "._("for filesystem")." ".$refcmdfs));
 			if ($reflink == true) { $refcmd = $cmdstr; } else {$refcmd = false; }
 			if ($refresult['filesystem'] == "zfs" && $refresult['reflink_mode'] == "skip") {
@@ -1830,7 +1870,7 @@ class Array2XML {
 				$refcmd = false;
 			}
 
-			$cmdstr = "rsync -ahPIXS  --out-format=%f --info=flist0,misc0,stats0,name1,progress2 '$repsrc' '$reptgt'";
+			$cmdstr = "rsync -ahPIXS  --out-format=%f --info=flist0,misc0,stats0,name1,progress2 ".escapeshellarg($repsrc)." ".escapeshellarg($reptgt);
 			$error = execCommand_nchan_clone($cmdstr,$target,$refcmd); #PHPS
 			if (!$error) { write("addLog\0".htmlspecialchars("Image copied failed."));  return( false); }
 		}
