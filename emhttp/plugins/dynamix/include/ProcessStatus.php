@@ -24,8 +24,8 @@ case 'crontab':
   break;
 case 'preclear_disk':
   $device = (string)($_POST['device'] ?? '');
-  $awk = 'index($0, "preclear_disk ") && substr($0, length($0)-length(device)+1) == device {print $1;exit}';
-  $pid = $device === '' ? '' : exec('ps -o pid,command --ppid 1|awk -F/ -v device='.escapeshellarg($device).' '.escapeshellarg($awk));
+  $awk = 'BEGIN { device = ENVIRON["UNRAID_PRECLEAR_DEVICE"] } index($0, "preclear_disk ") && substr($0, length($0)-length(device)+1) == device {print $1;exit}';
+  $pid = $device === '' || str_contains($device, "\0") ? '' : exec('ps -o pid,command --ppid 1|env '.escapeshellarg('UNRAID_PRECLEAR_DEVICE='.$device).' awk -F/ '.escapeshellarg($awk));
   break;
 case is_numeric($name):
   $pid = exec("lsof -i:$name -Pn|awk '/\(LISTEN\)/{print $2;exit}'");
