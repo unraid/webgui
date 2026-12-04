@@ -456,7 +456,9 @@ function plugin($method, $plugin_file, &$error) {
         @unlink($name);
         return false;
       }
-      if ( (download($file->URL, $name, $error, false) === false) && (download(filter_url($file->URL), $name, $error, false) === false) ) {
+      $fallbackURL = filter_url($file->URL);
+      if (download($file->URL, $name, $error, false) === false &&
+          ($fallbackURL === '' || download($fallbackURL, $name, $error, false) === false)) {
         @unlink($name);
         return false;
       }
@@ -553,7 +555,9 @@ function plugin($method, $plugin_file, &$error) {
       } elseif ($file->URL) {
         // for download file, download and verify the file SHA256
         my_logger("creating: $name - downloading from URL $file->URL", $logger);
-        if ( (download($file->URL, $name, $error) === false) && (download(filter_url($file->URL), $name, $error) === false) ) {
+        $fallbackURL = filter_url($file->URL);
+        if (download($file->URL, $name, $error) === false &&
+            ($fallbackURL === '' || download($fallbackURL, $name, $error) === false)) {
           @unlink($name);
           return false;
         }
