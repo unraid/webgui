@@ -292,6 +292,8 @@ read_dom(){
 
 netrestore_add(){
   local NETWORK=$1
+  # Shared network namespaces have no endpoint of their own to restore.
+  [[ $NETWORK == container:* ]] && return 0
   local CONTAINER=$2
   local IPS=$3
   local MAC=$4
