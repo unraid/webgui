@@ -517,7 +517,7 @@ function plugin($method, $plugin_file, &$error) {
       }
       // If file already exists, check the SHA256 value.
       if (file_exists($name)) {
-        if ($file->URL && hash_file('sha256', $name) !== strtolower(trim((string)$file->SHA256))) {
+        if (($file->URL || trim((string)$file->SHA256) !== '') && hash_file('sha256', $name) !== strtolower(trim((string)$file->SHA256))) {
           unlink($name);
         }
       }
