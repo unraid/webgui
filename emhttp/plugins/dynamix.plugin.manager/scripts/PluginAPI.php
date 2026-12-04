@@ -88,8 +88,9 @@ switch ($_POST['action']) {
 		}
 		exec("mkdir -p /tmp/plugins");
 		@unlink("/tmp/plugins/$plugin");
-		$url = plugin("pluginURL","/boot/config/plugins/$plugin");
-		if (!$url || !download_signed_manifest($url,$plugin,"/tmp/plugins/$plugin")) {
+		// Use the CLI path so signatures, applicable payloads and failure markers
+		// have the same meaning in both update-check interfaces.
+		if (plugin('check', $plugin, true) === false || !is_file("/tmp/plugins/$plugin")) {
 			echo json_encode(["updateAvailable"=>false]);
 			break;
 		}
