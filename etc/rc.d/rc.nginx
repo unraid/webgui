@@ -452,6 +452,7 @@ build_locations(){
 	    allow all;
 	    error_log /dev/null crit;
 	    proxy_pass http://unix:/var/run/unraid-api.sock:/graphql;
+	    proxy_set_header X-Forwarded-For $remote_addr;
 	    proxy_http_version 1.1;
 	    proxy_set_header Host $host;
 	    proxy_set_header Upgrade $http_upgrade;
@@ -533,27 +534,39 @@ build_locations(){
 	#
 	# proxy webterminal to ttyd server listening on unix:/var/run/<tag>.sock
 	#
-	location ~ /webterminal/(.*)/(.*)$ {
+	location ~ ^/webterminal/(ttyd|syslog)/(ws|token)?$ {
+	    auth_request /auth-request.php;
 	    proxy_read_timeout 864000; # 10 days(!)
 	    proxy_pass http://unix:/var/run/$1.sock:/$2;
 	    proxy_http_version 1.1;
 	    proxy_set_header Host $host;
 	    proxy_set_header Upgrade $http_upgrade;
 	    proxy_set_header Connection $connection_upgrade;
+	    set $terminal_origin_allowed 0;
+	    if ($http_origin = "") { set $terminal_origin_allowed 1; }
+	    if ($http_origin = "$scheme://$http_host") { set $terminal_origin_allowed 1; }
+	    if ($terminal_origin_allowed = 0) { return 403; }
 	}
+	location /webterminal/ { return 404; }
+	location /logterminal/ { return 404; }
 	location = /webterminal/auth_token.js {
 	    return 204;
 	}
 	#
-	# proxy logterminal to ttyd server listening on unix:/var/tmp/<tag>.sock
+	# proxy logterminal to ttyd sockets created by OpenTerminal.php
 	#
-	location ~ /logterminal/(.*)/(.*)$ {
+	location ~ "^/logterminal/([A-Za-z0-9][A-Za-z0-9_.-]{0,127})/(ws|token)?$" {
+	    auth_request /auth-request.php;
 	    proxy_read_timeout 864000; # 10 days(!)
-	    proxy_pass http://unix:/var/tmp/$1.sock:/$2;
+	    proxy_pass http://unix:/var/tmp/webgui-terminal-$1.sock:/$2;
 	    proxy_http_version 1.1;
 	    proxy_set_header Host $host;
 	    proxy_set_header Upgrade $http_upgrade;
 	    proxy_set_header Connection $connection_upgrade;
+	    set $terminal_origin_allowed 0;
+	    if ($http_origin = "") { set $terminal_origin_allowed 1; }
+	    if ($http_origin = "$scheme://$http_host") { set $terminal_origin_allowed 1; }
+	    if ($terminal_origin_allowed = 0) { return 403; }
 	}
 	EOF
 }

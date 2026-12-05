@@ -293,6 +293,10 @@ read_dom(){
 netrestore_add(){
   local NETWORK=$1
   local CONTAINER=$2
+  # A legacy network name can look like a namespace selector.
+  if [[ $NETWORK == container:* && $(docker inspect --format '{{.HostConfig.NetworkMode}}' "$CONTAINER" 2>/dev/null) == container:* ]]; then
+    return 0
+  fi
   local IPS=$3
   local MAC=$4
   local ENTRY="${CONTAINER}|${IPS}|${MAC}"

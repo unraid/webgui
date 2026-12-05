@@ -272,11 +272,11 @@ foreach ($vms as $vm) {
     echo "<tr><td>".vm_manager_escape_html($disk)." ".vm_manager_escape_html($reallocationstr)."</td><td>".vm_manager_escape_html($serial)."</td><td>".vm_manager_escape_html($bus)."</td>";
     if ($state == 'shutoff') {
       echo "<td title='Click to increase Disk Size'>";
-      echo "<form method='get' action=''>";
+      echo "<form method='post' action=''>";
       echo "<input type='hidden' name='subaction' value='disk-resize'>";
       echo "<input type='hidden' name='uuid' value='".vm_manager_escape_html($uuid)."'>";
-      echo "<input type='hidden' name='disk' value='".vm_manager_escape_html($disk)."'>";
-      echo "<input type='hidden' name='oldcap' value='".vm_manager_escape_html($capacity)."'>";
+      echo "<input type='hidden' name='dev' value='".vm_manager_escape_html($dev)."'>";
+      echo "<input type='hidden' name='csrf_token' value='".vm_manager_escape_html(_var($var,'csrf_token'))."'>";
       echo "<span class='diskresize' style='width:30px'>";
       echo "<span class='text'><a href='#' onclick='return false'>".vm_manager_escape_html($capacity)."</a></span>";
       echo "<input class='input' type='text' style='width:46px' name='cap' value='".vm_manager_escape_html($capacity)."' val='diskresize' hidden>";
