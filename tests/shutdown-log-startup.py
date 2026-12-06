@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Exercise the actual shutdownlog endpoint with delayed Unix-socket startup."""
 
+import json
 import os
 from pathlib import Path
 import shutil
 import socket
 import subprocess
 import tempfile
-import time
 import unittest
 
 
@@ -66,11 +66,10 @@ class ShutdownLogStartup(unittest.TestCase):
         # Relocate only the fixed guest socket. Execute the endpoint's PHP code.
         branch = branch.replace("/var/tmp/shutdownlog.sock", str(self.sock))
         program = (
-            "$run='unused'; $rows=90; switch ('shutdownlog') { case 'shutdownlog':"
+            "$run='unused'; $rows=90; $started=hrtime(true); switch ('shutdownlog') { case 'shutdownlog':"
             + branch
-            + "} echo http_response_code() ?: 200;"
+            + "} echo json_encode(['status'=>http_response_code() ?: 200,'elapsed'=>(hrtime(true)-$started)/1e9]);"
         )
-        started = time.monotonic()
         result = subprocess.run(
             [self.php, "-r", program],
             env={**self.env, "TEST_DELAY": str(delay)},
@@ -79,7 +78,8 @@ class ShutdownLogStartup(unittest.TestCase):
             timeout=5,
             check=True,
         )
-        return int(result.stdout), time.monotonic() - started
+        response = json.loads(result.stdout)
+        return response["status"], response["elapsed"]
 
     def assertListening(self):
         with socket.socket(socket.AF_UNIX) as client:
