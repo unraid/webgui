@@ -569,8 +569,10 @@ function get_intel_core_types() {
   $core_types = array();
   $cpu_core_file = "/sys/devices/cpu_core/cpus";
   $cpu_atom_file = "/sys/devices/cpu_atom/cpus";
+  $cpu_lowpower_file = "/sys/devices/cpu_lowpower/cpus";
   $p_cores = parse_cpu_ranges($cpu_core_file);
   $e_cores = parse_cpu_ranges($cpu_atom_file);
+  $lpe_cores = parse_cpu_ranges($cpu_lowpower_file);
   if ($p_cores) {
     foreach ($p_cores as $core) {
       $core_types[$core] = _("P-Core");
@@ -579,6 +581,11 @@ function get_intel_core_types() {
   if ($e_cores) {
     foreach ($e_cores as $core) {
       $core_types[$core] = _("E-Core");
+    }
+  }
+  if ($lpe_cores) {
+    foreach ($lpe_cores as $core) {
+      $core_types[$core] = _("LPE-Core");
     }
   }
   return $core_types;
