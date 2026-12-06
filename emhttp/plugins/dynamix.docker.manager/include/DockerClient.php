@@ -65,10 +65,10 @@ function var_split($item, $i=0) {
 
 class DockerTemplates {
 	public $verbose = false;
-	// Icon hosts (with the port when the address names one) that could not be resolved, refused the connection or
-	// timed out during this request. The Docker page and the Dashboard fetch missing icons while they render; without
-	// this, every container whose icon is on an unreachable host waited for the same timeout again (up to 45 s each,
-	// one after another).
+	// Icon hosts (with the port when the address names one other than the scheme's default) that could not be
+	// resolved, refused the connection or timed out during this request. The Docker page and the Dashboard fetch
+	// missing icons while they render; without this, every container whose icon is on an unreachable host waited for
+	// the same timeout again (up to 45 s each, one after another).
 	private static $unreachable = [];
 
 	private function debug($m) {
@@ -88,7 +88,9 @@ class DockerTemplates {
 
 	public function download_url($url, $path='') {
 		$parts = parse_url((string)$url) ?: [];
-		$host = strtolower($parts['host'] ?? '').(isset($parts['port']) ? ':'.$parts['port'] : '');
+		// host.example and host.example:443 (or :80 for http) are the same server: give them one key.
+		$defaultPort = strtolower($parts['scheme'] ?? '') === 'http' ? 80 : 443;
+		$host = strtolower($parts['host'] ?? '').(($parts['port'] ?? $defaultPort) !== $defaultPort ? ':'.$parts['port'] : '');
 		if (isset(self::$unreachable[$host])) {
 			if ($path) @unlink($path);
 			return false;
