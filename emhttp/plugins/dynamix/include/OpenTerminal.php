@@ -148,6 +148,18 @@ case 'shutdownlog':
   // only a found stop line ends the view: if the watcher fails, the view keeps showing new lines until nginx stops
   $stop = "(tail -c +$from -F /var/log/syslog | grep -qm1 -F \"emhttp: Stopping web services\" && kill \$\$) & exec $run tail -F -n $rows /var/log/syslog";
   exec("ttyd-exec -s9 -om1 -i ".escapeshellarg($sock)." bash -c ".escapeshellarg($stop));
+  // ttyd-exec backgrounds the viewer. A successful launch does not mean its socket is listening yet.
+  // Bound this request only; the reboot/shutdown already started independently in Boot.php.
+  $deadline = microtime(true) + 2;
+  do {
+    $viewer = @stream_socket_client("unix://$sock", $errno, $error, 0.05);
+    if ($viewer!==false) {
+      fclose($viewer);
+      break;
+    }
+    usleep(50000);
+  } while (microtime(true) < $deadline);
+  if ($viewer===false) http_response_code(503);
   break;
 case 'disklog':
   // read disk log info (main page)

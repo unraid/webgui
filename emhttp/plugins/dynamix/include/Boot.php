@@ -196,11 +196,9 @@ function bootlog_open() {
   // live syslog in its own ttyd instance, so an open System Log window is not affected
   $.get('/webGui/include/OpenTerminal.php',{tag:'shutdownlog'})
   .done(function(){
-    setTimeout(function(){
-      if (bootlog_done) return;
-      $('.js-bootLogView').attr('src','/logterminal/shutdownlog/').prop('hidden',false);
-      $('.js-bootLog').prop('hidden',false);
-    },200);
+    if (bootlog_done) return;
+    $('.js-bootLogView').attr('src','/logterminal/shutdownlog/').prop('hidden',false);
+    $('.js-bootLog').prop('hidden',false);
   })
   .fail(function(){
     // keep a note the status check may have written already
