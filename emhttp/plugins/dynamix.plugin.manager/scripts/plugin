@@ -515,9 +515,12 @@ function plugin($method, $plugin_file, &$error) {
           return false;
         }
       }
-      // If file already exists, check the SHA256 value.
+      // Refresh existing files when a supplied checksum no longer matches.
       if (file_exists($name)) {
-        if (($file->URL || trim((string)$file->SHA256) !== '') && hash_file('sha256', $name) !== strtolower(trim((string)$file->SHA256))) {
+        $existingSha256 = strtolower(trim((string)$file->SHA256));
+        $existingMd5 = strtolower(trim((string)$file->MD5));
+        if (($file->URL || $existingSha256 !== '') && hash_file('sha256', $name) !== $existingSha256
+            || $existingSha256 === '' && $existingMd5 !== '' && hash_file('md5', $name) !== $existingMd5) {
           unlink($name);
         }
       }
