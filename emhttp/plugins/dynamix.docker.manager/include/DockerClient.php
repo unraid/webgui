@@ -65,6 +65,9 @@ function var_split($item, $i=0) {
 
 class DockerTemplates {
 	public $verbose = false;
+	// Template list and parsed templates, kept only while getAllInfo() runs. getAllInfo() asks for several fields
+	// of every container's template, and each lookup used to list and parse every template file on the flash again.
+	private $templateCache = null;
 
 	private function debug($m) {
 		if ($this->verbose) echo $m."\n";
@@ -116,6 +119,7 @@ class DockerTemplates {
 
 	public function getTemplates($type) {
 		global $dockerManPaths;
+		if (isset($this->templateCache['list'][$type])) return $this->templateCache['list'][$type];
 		$tmpls = $dirs = [];
 		switch ($type) {
 		case 'all':
@@ -136,7 +140,16 @@ class DockerTemplates {
 			$tmpls = array_merge($tmpls, $this->listDir($dir, 'xml'));
 		}
 		array_multisort(array_column($tmpls,'name'), SORT_NATURAL|SORT_FLAG_CASE, $tmpls);
+		if (is_array($this->templateCache)) $this->templateCache['list'][$type] = $tmpls;
 		return $tmpls;
+	}
+
+	private function loadTemplate($path) {
+		if (isset($this->templateCache['doc'][$path])) return $this->templateCache['doc'][$path];
+		$doc = new DOMDocument();
+		$doc->load($path);
+		if (is_array($this->templateCache)) $this->templateCache['doc'][$path] = $doc;
+		return $doc;
 	}
 
 	public function getUserTemplatePath($Container) {
@@ -269,8 +282,7 @@ class DockerTemplates {
 
 	public function getTemplateValue($Repository, $field, $scope='all',$name='') {
 		foreach ($this->getTemplates($scope) as $file) {
-			$doc = new DOMDocument();
-			$doc->load($file['path']);
+			$doc = $this->loadTemplate($file['path']);
 			if ($name) {
 				if (@$doc->getElementsByTagName('Name')->item(0)->nodeValue !== $name) continue;
 			}
@@ -285,8 +297,7 @@ class DockerTemplates {
 
 	public function getUserTemplate($Container) {
 		foreach ($this->getTemplates('user') as $file) {
-			$doc = new DOMDocument('1.0', 'utf-8');
-			$doc->load($file['path']);
+			$doc = $this->loadTemplate($file['path']);
 			$Name = $doc->getElementsByTagName('Name')->item(0)->nodeValue??'';
 			if ($Name==$Container) return $file['path'];
 		}
@@ -317,6 +328,7 @@ class DockerTemplates {
 		$DockerClient = new DockerClient();
 		$DockerUpdate = new DockerUpdate();
 		$host = DockerUtil::host();
+		$this->templateCache = [];
 		//$DockerUpdate->verbose = $this->verbose;
 		$info = DockerUtil::loadJSON($dockerManPaths['webui-info']);
 		$autoStart = array_map('var_split', @file($dockerManPaths['autostart-file'],FILE_IGNORE_NEW_LINES) ?: []);
@@ -427,6 +439,7 @@ class DockerTemplates {
 			//foreach ($tmp as $c => $d) $this->debug(sprintf('   %-10s: %s', $c, $d));
 		}
 		DockerUtil::saveJSON($dockerManPaths['webui-info'], $info);
+		$this->templateCache = null;
 		return $info;
 	}
 
