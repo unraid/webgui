@@ -640,6 +640,7 @@ function makeConfig(opts) {
     value.attr("onclick", "openFileBrowser(this,'/dev','/dev','',true,true);")
   } else if (opts.Type == "Variable" && opts.Default.split("|").length > 1) {
     var valueOpts = opts.Default.split("|");
+    if (opts.Value && valueOpts.indexOf(opts.Value) === -1) valueOpts.push(opts.Value);
     var newValue = $('<select>', {name:'confValue[]',class:'selectVariable'}).attr('default',valueOpts[0]);
     valueOpts.forEach(function(option) {
       var selected = opts.Value == option;
@@ -1979,7 +1980,19 @@ function toggleAllocations() {
   }
 }
 
-function sanitizeDockerPreviewTag(tag) {
+function decodeDockerPreviewText(value) {
+  var holder = document.createElement('textarea');
+  holder.innerHTML = value;
+  return holder.value;
+}
+
+function sanitizeDockerPreviewTag(block) {
+  return block.split(/(<[^>]*>)/g).map(function(part) {
+    return part.charAt(0) === '<' ? sanitizeDockerPreviewElement(part) : escapeDockerField(decodeDockerPreviewText(part));
+  }).join('');
+}
+
+function sanitizeDockerPreviewElement(tag) {
   if (/^<\/?(?:a|b|strong|i|em|u|code)>$/i.test(tag) || /^<br\s*\/?>$/i.test(tag)) {
     return tag.toLowerCase();
   }
@@ -1987,7 +2000,7 @@ function sanitizeDockerPreviewTag(tag) {
   if (link) {
     var url;
     try {
-      url = new URL(link[2]);
+      url = new URL(decodeDockerPreviewText(link[2]));
     } catch {
       return escapeDockerField(tag);
     }
