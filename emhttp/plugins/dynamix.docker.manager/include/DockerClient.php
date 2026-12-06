@@ -320,6 +320,7 @@ class DockerTemplates {
 		//$DockerUpdate->verbose = $this->verbose;
 		$info = DockerUtil::loadJSON($dockerManPaths['webui-info']);
 		$autoStart = array_map('var_split', @file($dockerManPaths['autostart-file'],FILE_IGNORE_NEW_LINES) ?: []);
+		$checked = []; // images whose update status was already fetched in this call
 		foreach ($DockerClient->getDockerContainers() as $ct) {
 			$name = $ct['Name'];
 			$image = $ct['Image'];
@@ -419,7 +420,11 @@ class DockerTemplates {
 				$tmp['template'] = $this->getUserTemplate($name);
 				if ($reload) $DockerUpdate->updateUserTemplate($name);
   				if (empty($tmp['updated']) || $reload) {
-					if ($reload) $DockerUpdate->reloadUpdateStatus($image);
+					// Containers that share an image share its status: ask the registry once per image.
+					if ($reload && !isset($checked[$image])) {
+						$DockerUpdate->reloadUpdateStatus($image);
+						$checked[$image] = true;
+					}
 					$tmp['updated'] = var_export($DockerUpdate->getUpdateStatus($image),true);
 				}
 			}
