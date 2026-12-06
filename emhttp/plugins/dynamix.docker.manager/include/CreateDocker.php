@@ -727,7 +727,7 @@ function editConfigPopup(num,disabled) {
 
   // Load existing config info
   var config = $("#ConfigNum"+num);
-  config.find("input").each(function(){
+  config.find("input, select").each(function(){
     var name = $(this).attr("name").replace("conf", "").replace("[]", "");
     popup.find("*[name='"+name+"']").val($(this).val());
   });

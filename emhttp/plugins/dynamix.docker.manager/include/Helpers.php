@@ -277,7 +277,9 @@ function xmlToVar($xml) {
             break;
           }
         }
-        $c[$key] = strip_tags(html_entity_decode($value));
+        $c[$key] = $key == 'Default' && xml_decode($config['Type']) == 'Variable'
+          ? $value
+          : strip_tags(html_entity_decode($value));
       }
       $out['Config'][] = $c;
     }
@@ -380,7 +382,9 @@ function xmlToVar($xml) {
 }
 
 function xmlSecurity(&$template) {
-  foreach ($template as &$element) {
+  foreach ($template as $key => &$element) {
+    // Variable values and choices are literal text, encoded by the form.
+    if (($template['Type'] ?? '') === 'Variable' && in_array($key, ['Default', 'Value'], true)) continue;
     if (is_array($element)) {
       xmlSecurity($element);
     } else {
