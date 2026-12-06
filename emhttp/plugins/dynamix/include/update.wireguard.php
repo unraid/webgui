@@ -49,7 +49,9 @@ function validUpnpGatewayUrl($url, $gateway) {
 }
 
 function validUpnpLink($link) {
-  return is_string($link) && preg_match('/\A[A-Za-z0-9_.:-]{1,64}\z/', $link) === 1 && isPort($link);
+  return is_string($link) && $link !== '' && strlen($link) <= 15
+    && $link !== '.' && $link !== '..'
+    && !preg_match('/[\x00-\x20\x7F\/:]/', $link) && isPort($link);
 }
 
 function validWireguardInterface($vtun) {
