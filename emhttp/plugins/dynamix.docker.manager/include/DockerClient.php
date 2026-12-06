@@ -463,6 +463,21 @@ class DockerTemplates {
 
 class DockerUpdate{
 	public $verbose = false;
+	// Registry hosts (with the port when the address names one) that could not be resolved, refused the connection
+	// or timed out during this run. Later images on the same host are not tried again, so an unreachable registry
+	// costs one timeout per run, not one per image.
+	private static $unreachable = [];
+
+	private static function urlHost($url) {
+		$parts = parse_url((string)$url) ?: [];
+		return strtolower($parts['host'] ?? '').(isset($parts['port']) ? ':'.$parts['port'] : '');
+	}
+
+	private static function noteUnreachable($ch) {
+		if (in_array(curl_errno($ch), [CURLE_COULDNT_RESOLVE_HOST, CURLE_COULDNT_CONNECT, CURLE_OPERATION_TIMEDOUT], true)) {
+			self::$unreachable[self::urlHost(curl_getinfo($ch, CURLINFO_EFFECTIVE_URL))] = true;
+		}
+	}
 
 	private function debug($m) {
 		if ($this->verbose) echo $m."\n";
@@ -548,9 +563,11 @@ class DockerUpdate{
 		// A redirect after authentication can require the destination's own credentials.
 		for ($attempt=0; $attempt<5; $attempt++) {
 			$registryAuth = $sourceAuth;
+			if (isset(self::$unreachable[self::urlHost($manifestURL)])) return null;
 			$ch = $getRegistryHandle($manifestURL, 'HEAD');
 			$reply = curl_exec($ch);
 			if (curl_errno($ch) !== 0) {
+				self::noteUnreachable($ch);
 				//$this->debug('Error: curl error getting manifest: '.curl_error($ch));
 				return null;
 			}
@@ -588,10 +605,14 @@ class DockerUpdate{
 				 */
 				$tokenAuth = $registryAuth;
 				for ($tokenAttempt=0; $tokenAttempt<5; $tokenAttempt++) {
+					if (isset(self::$unreachable[self::urlHost($url)])) return null;
 					$ch = $getRegistryHandle($url);
 					if (!empty($tokenAuth['password'])) curl_setopt($ch, CURLOPT_USERPWD, $tokenAuth['username'].':'.$tokenAuth['password']);
 					$reply = curl_exec($ch);
-					if (curl_errno($ch) !== 0) return null;
+					if (curl_errno($ch) !== 0) {
+						self::noteUnreachable($ch);
+						return null;
+					}
 					$reply_json = json_decode($reply, true);
 					$nextTokenURL = curl_getinfo($ch, CURLINFO_EFFECTIVE_URL);
 					$tokenDestination = parse_url($nextTokenURL);
@@ -616,6 +637,7 @@ class DockerUpdate{
 			curl_setopt($digest_ch, CURLOPT_HTTPHEADER, $header);
 			$reply = curl_exec($digest_ch);
 			if (curl_errno($digest_ch) !== 0) {
+				self::noteUnreachable($digest_ch);
 				//$this->debug('Error: curl error getting manifest: '.curl_error($digest_ch));
 				return null;
 			}
