@@ -85,7 +85,7 @@ function wsproxy_ports_from_xml(string $xml): array {
 
     $port = filter_var($graphics->getAttribute($portAttribute), FILTER_VALIDATE_INT, ['options' => [
       'min_range' => $portAttribute === 'websocket' ? 5700 : 5900,
-      'max_range' => $portAttribute === 'websocket' ? 5899 : 65535,
+      'max_range' => $portAttribute === 'websocket' ? 5899 : 5999,
     ]]);
     if ($port !== false) {
       $ports[$port] = true;
@@ -138,7 +138,7 @@ function wsproxy_port_is_allowed(string $port): bool {
   }
 
   $port = (int)$port;
-  return $port >= 5700 && $port <= 65535 && in_array($port, wsproxy_active_ports(), true);
+  return $port >= 5700 && $port <= 5999 && in_array($port, wsproxy_active_ports(), true);
 }
 
 function getAllowedExternalPublicAssetTargets(): array {
