@@ -463,14 +463,16 @@ class DockerTemplates {
 
 class DockerUpdate{
 	public $verbose = false;
-	// Registry hosts (with the port when the address names one) that could not be resolved, refused the connection
-	// or timed out during this run. Later images on the same host are not tried again, so an unreachable registry
-	// costs one timeout per run, not one per image.
+	// Registry hosts (with the port when the address names one other than 443) that could not be resolved, refused
+	// the connection or timed out during this run. Later images on the same host are not tried again, so an
+	// unreachable registry costs one timeout per run, not one per image.
 	private static $unreachable = [];
 
 	private static function urlHost($url) {
 		$parts = parse_url((string)$url) ?: [];
-		return strtolower($parts['host'] ?? '').(isset($parts['port']) ? ':'.$parts['port'] : '');
+		// Registry requests are HTTPS only, so registry.example and registry.example:443 are the same endpoint.
+		$port = ($parts['port'] ?? 443) !== 443 ? ':'.$parts['port'] : '';
+		return strtolower($parts['host'] ?? '').$port;
 	}
 
 	private static function noteUnreachable($ch) {
