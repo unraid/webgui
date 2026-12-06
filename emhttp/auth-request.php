@@ -7,7 +7,7 @@ function getRequestUriPath(): string {
   return is_string($requestUri) ? $requestUri : '/';
 }
 
-$requestUri = getRequestUriPath();
+$consoleAuth = ($_SERVER['WEBGUI_CONSOLE_AUTH'] ?? '') === '1';
 
 // only start the session if a session cookie exists
 if (isset($_COOKIE[session_name()])) {
@@ -18,7 +18,7 @@ if (isset($_COOKIE[session_name()])) {
       $_SESSION['unraid_login'] = time();
     }
     session_write_close();
-    if (str_starts_with($requestUri, '/wsproxy/') && !wsproxy_request_is_allowed($requestUri)) {
+    if ($consoleAuth && !wsproxy_request_is_allowed('/wsproxy/'.($_SERVER['WEBGUI_CONSOLE_PORT'] ?? '').'/')) {
       http_response_code(403);
     } else {
       http_response_code(200);
@@ -26,6 +26,11 @@ if (isset($_COOKIE[session_name()])) {
     exit;
   }
   session_write_close();
+}
+
+if ($consoleAuth) {
+  http_response_code(401);
+  exit;
 }
 
 function isPathInDocroot(string $realPath, string $docroot): bool {

@@ -413,6 +413,14 @@ build_locations(){
 	    try_files /login.php =404;
 	    include fastcgi_params;
 	}
+	location = /_webgui-console-auth {
+	    internal;
+	    include fastcgi_params;
+	    fastcgi_param SCRIPT_FILENAME /usr/local/emhttp/auth-request.php;
+	    fastcgi_param SCRIPT_NAME /auth-request.php;
+	    fastcgi_param WEBGUI_CONSOLE_AUTH 1;
+	    fastcgi_param WEBGUI_CONSOLE_PORT $webgui_console_port;
+	}
 	#
 	# Redirect to login page on failed authentication (401)
 	#
@@ -467,12 +475,14 @@ build_locations(){
 	#
 	# websocket proxy
 	#
-	# The parent auth scope also runs auth-request.php, which limits the captured
+	# The console auth subrequest limits the captured
 	# port to a direct graphics declaration in running VM XML.
 	# This does not identify the process listening on that port.
 	location ~ "^/wsproxy/(5[7-9][0-9]{2})/$" {
+	    set $webgui_console_port $1;
+	    auth_request /_webgui-console-auth;
 	    proxy_read_timeout 3600;
-	    proxy_pass http://127.0.0.1:$1/;
+	    proxy_pass http://127.0.0.1:$webgui_console_port/;
 	    proxy_http_version 1.1;
 	    proxy_set_header Host $host;
 	    proxy_set_header Upgrade $http_upgrade;
