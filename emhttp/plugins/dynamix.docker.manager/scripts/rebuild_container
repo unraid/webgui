@@ -15,6 +15,12 @@
 $docroot ??= ($_SERVER['DOCUMENT_ROOT'] ?: '/usr/local/emhttp');
 require_once "$docroot/plugins/dynamix.docker.manager/include/DockerClient.php";
 
+$var = @parse_ini_file('/var/local/emhttp/var.ini');
+if (!is_string($var['timeZone'] ?? null) || trim($var['timeZone']) === '' ||
+    !is_string($var['NAME'] ?? null) || trim($var['NAME']) === '') {
+  fwrite(STDERR,"Cannot rebuild container: /var/local/emhttp/var.ini must contain timeZone and NAME.\n");
+  exit(1);
+}
 $DockerClient = new DockerClient();
 $DockerUpdate = new DockerUpdate();
 $DockerTemplates = new DockerTemplates();
