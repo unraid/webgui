@@ -2147,11 +2147,35 @@ class Array2XML {
 
 		if ($free == "yes" && $dirfree < $capacity) { $arrResponse =  ['error' => _("Insufficent Storage for Snapshot")]; return $arrResponse;}
 
+		// Do not overwrite artifacts from an earlier attempt.
+		$xmlfile = $dirpath."/".$name.".running";
+		$memoryfile = $dirpath."/memory".$name.".mem";
+		$nvramPrefix = "/etc/libvirt/qemu/nvram/".$lv->domain_get_uuid($vm).$name;
+		$attemptFiles = [$xmlfile, $memoryfile, $nvramPrefix."_VARS-pure-efi.fd", $nvramPrefix."_VARS-pure-efi-tpm.fd"];
+		if ($method == "ZFS") {
+			foreach ($attemptFiles as $attemptFile) {
+				if (file_exists($attemptFile) || is_link($attemptFile)) return ['error' => _("Snapshot files already exist")];
+			}
+		}
+		$preparedSnapshot = false;
+		$failZfsSnapshot = function ($message) use ($lv, $vm, $name, $state, &$preparedSnapshot, $attemptFiles) {
+			if ($state == "running") $lv->domain_resume($vm);
+			if ($preparedSnapshot) {
+				exec("virsh snapshot-delete ".escapeshellarg($vm)." ".escapeshellarg($name)." --metadata 2>&1", $cleanupOutput, $cleanupStatus);
+				if ($cleanupStatus !== 0) return ['error' => $message."; "._("Unable to remove snapshot metadata")];
+			}
+			foreach ($attemptFiles as $attemptFile) {
+				if ((file_exists($attemptFile) || is_link($attemptFile)) && !unlink($attemptFile)) {
+					return ['error' => $message."; "._("Unable to remove snapshot files")];
+				}
+			}
+			return ['error' => $message];
+		};
+
 		#Copy nvram
 		if ($logging) qemu_log($vm,"Copy NVRAM");
 		if (!empty($lv->domain_get_ovmf($res))) $nvram = $lv->nvram_create_snapshot($lv->domain_get_uuid($vm),$name);
 
-		$xmlfile = $dirpath."/".$name.".running";
 		if ($logging) qemu_log($vm,"Save XML if state is running current $state");
 		if ($state == "running") exec("virsh dumpxml --domain ".escapeshellarg($vm)." > ".escapeshellarg($xmlfile),$outxml,$rtnxml);
 
@@ -2162,25 +2186,21 @@ class Array2XML {
 			# Create ZFS Snapshot
 			if ($state == "running") {
 				exec($cmdstr." 2>&1",$output,$return);
-				if ($return !== 0) {
-					$lv->domain_resume($vm);
-					return ['error' => _("Unable to prepare VM snapshot")];
-				}
+				if ($return !== 0) return $failZfsSnapshot(_("Unable to prepare VM snapshot"));
+				$preparedSnapshot = true;
 			}
 			$datasets = [];
 			exec("zfs list -H -o name ".escapeshellarg($dirpath)." 2>&1", $datasets, $return);
 			$zfsdataset = $return === 0 ? trim($datasets[0] ?? '') : '';
 			$snapshot = $zfsdataset."@".$name;
 			if ($zfsdataset === '' || strlen($snapshot) > 255) {
-				if ($state == "running") $lv->domain_resume($vm);
-				return ['error' => _("Unable to resolve ZFS snapshot dataset")];
+				return $failZfsSnapshot(_("Unable to resolve ZFS snapshot dataset"));
 			}
 			$fssnapcmd = "zfs snapshot ".escapeshellarg($snapshot);
 			if ($logging) qemu_log($vm,"zfs snap: $fssnapcmd");
 			exec($fssnapcmd." 2>&1", $output, $return);
-			# if running resume, including when snapshot creation failed.
+			if ($return !== 0) return $failZfsSnapshot(_("Unable to create ZFS snapshot"));
 			if ($state == "running") $lv->domain_resume($vm);
-			if ($return !== 0) return ['error' => _("Unable to create ZFS snapshot")];
 			break;
 		case "BTRFS":
 			# Create BTRFS Snapshot
