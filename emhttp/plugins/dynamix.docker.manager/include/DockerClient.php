@@ -65,6 +65,11 @@ function var_split($item, $i=0) {
 
 class DockerTemplates {
 	public $verbose = false;
+	// Icon hosts (with the port when the address names one) that could not be resolved, refused the connection or
+	// timed out during this request. The Docker page and the Dashboard fetch missing icons while they render; without
+	// this, every container whose icon is on an unreachable host waited for the same timeout again (up to 45 s each,
+	// one after another).
+	private static $unreachable = [];
 
 	private function debug($m) {
 		if ($this->verbose) echo $m."\n";
@@ -82,6 +87,12 @@ class DockerTemplates {
 	}
 
 	public function download_url($url, $path='') {
+		$parts = parse_url((string)$url) ?: [];
+		$host = strtolower($parts['host'] ?? '').(isset($parts['port']) ? ':'.$parts['port'] : '');
+		if (isset(self::$unreachable[$host])) {
+			if ($path) @unlink($path);
+			return false;
+		}
 		$ch = curl_init();
 		curl_setopt($ch, CURLOPT_URL, $url);
 		curl_setopt($ch, CURLOPT_FRESH_CONNECT, true);
@@ -93,6 +104,9 @@ class DockerTemplates {
 		curl_setopt($ch, CURLOPT_REFERER, "");
 		curl_setopt($ch, CURLOPT_FAILONERROR, true);
 		$out = curl_exec($ch) ?: false;
+		if (in_array(curl_errno($ch), [CURLE_COULDNT_RESOLVE_HOST, CURLE_COULDNT_CONNECT, CURLE_OPERATION_TIMEDOUT], true)) {
+			self::$unreachable[$host] = true;
+		}
 		curl_close($ch);
 		if ($path && $out) file_put_contents($path,$out); elseif ($path) @unlink($path);
 		return $out;
