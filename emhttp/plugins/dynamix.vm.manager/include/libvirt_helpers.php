@@ -2073,8 +2073,7 @@ class Array2XML {
 		$snaps = json_decode($snaps_json,true);
 		unset($snaps[$name]);
 		$value = json_encode($snaps,JSON_PRETTY_PRINT);
-		file_put_contents($dbpath."/snapshots.db",$value);
-		return true;
+		return file_put_contents($dbpath."/snapshots.db",$value) !== false;
 	}
 
 	function vm_snapshot_name_valid($name, $method = 'QEMU') {
@@ -2462,6 +2461,33 @@ class Array2XML {
 		if (!vm_snapshot_name_valid($snap)) return ["error" => "Invalid snapshot name"];
 		global $lv;
 		$snapslist= getvmsnapshots($vm);
+		if (($snapslist[$snap]['method'] ?? '') === 'ZFS') {
+			if (!vm_snapshot_name_valid($snap, 'ZFS')) return ['error' => 'Invalid snapshot name'];
+			$primarypath = $snapslist[$snap]['primarypath'] ?? '';
+			if (!is_string($primarypath) || $primarypath === '' || !is_dir($primarypath)) return ['error' => 'Unable to resolve ZFS snapshot directory'];
+			$primarypath = realpath(transpose_user_path($primarypath));
+			if ($primarypath === false) return ['error' => 'Unable to resolve ZFS snapshot directory'];
+			$datasets = [];
+			exec('zfs list -H -o name '.escapeshellarg($primarypath).' 2>&1', $datasets, $status);
+			$dataset = $status === 0 && count($datasets) === 1 ? trim($datasets[0]) : '';
+			if ($dataset === '') return ['error' => 'Unable to resolve ZFS snapshot dataset'];
+			$snapshot = $dataset.'@'.$snap;
+			$snapshots = [];
+			exec('zfs list -H -t snapshot -o name -r '.escapeshellarg($dataset).' 2>&1', $snapshots, $status);
+			if ($status !== 0) return ['error' => 'Unable to list ZFS snapshots'];
+			if (in_array($snapshot, $snapshots, true)) {
+				exec('zfs destroy '.escapeshellarg($snapshot).' 2>&1', $output, $status);
+				if ($status !== 0) return ['error' => 'Unable to remove ZFS snapshot'];
+			}
+			// A retry may find the backend already removed. Retain the database
+			// until every recovery file has been cleaned successfully.
+			$nvramPrefix = '/etc/libvirt/qemu/nvram/'.$lv->domain_get_uuid($vm).$snap;
+			foreach ([$primarypath.'/'.$snap.'.running', $primarypath.'/memory'.$snap.'.mem', $nvramPrefix.'_VARS-pure-efi.fd', $nvramPrefix.'_VARS-pure-efi-tpm.fd'] as $file) {
+				if ((file_exists($file) || is_link($file)) && !unlink($file)) return ['error' => 'Unable to remove snapshot files'];
+			}
+			return delete_snapshots_database($vm, $snap) ? ['success' => true] : ['error' => 'Unable to remove snapshot metadata'];
+		}
+
 		$res = $lv->get_domain_by_name($vm);
 		$dom = $lv->domain_get_info($res);
 
