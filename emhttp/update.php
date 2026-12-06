@@ -9,8 +9,6 @@
  * The above copyright notice and this permission notice shall be included in
  * all copies or substantial portions of the Software.
  */
-?>
-<?
 /* UPDATE.PHP is used to update selected name=value variables in a configuration file.
  * Note that calling this function will write the configuration file on the boot device.
  * The $_POST variable contains a list of key/value parameters to be updated in the file.
@@ -73,6 +71,16 @@ function resolve_update_file_path($file) {
 
   return $file;
 }
+// Validate before streaming the update response; encryption does not write #file.
+$encryptionUpdate = ($_POST['#file'] ?? null) === '' && ($_POST['#include'] ?? null) === '/webGui/include/update.encryption.php';
+if (isset($_POST['#file']) && !$encryptionUpdate) {
+  $validatedFile = resolve_update_file_path($_POST['#file']);
+  if ($validatedFile === false) {
+    http_response_code(400);
+    syslog(LOG_INFO, 'Invalid #file path');
+    exit;
+  }
+}
 // unRAID update control
 readfile('update.htm');
 flush();
@@ -80,18 +88,13 @@ flush();
 $docroot = $_SERVER['DOCUMENT_ROOT'] ?: "/usr/local/emhttp";
 require_once "$docroot/plugins/dynamix/include/Wrappers.php";
 
-if (($_POST['#file'] ?? null) === '' && ($_POST['#include'] ?? null) === '/webGui/include/update.encryption.php') {
+if ($encryptionUpdate) {
   require "$docroot/webGui/include/update.encryption.php";
   exit;
 }
 
 if (isset($_POST['#file'])) {
-  $file = resolve_update_file_path($_POST['#file']);
-  if ($file === false) {
-    http_response_code(400);
-    syslog(LOG_INFO, 'Invalid #file path');
-    exit;
-  }
+  $file = $validatedFile;
   $raw_file = isset($_POST['#raw_file']) ? ($_POST['#raw_file'] === 'true') : false;
   $section = $_POST['#section'] ?? false;
   $cleanup = isset($_POST['#cleanup']);
