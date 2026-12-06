@@ -475,9 +475,13 @@ class DockerUpdate{
 		return strtolower($parts['host'] ?? '').$port;
 	}
 
-	private static function noteUnreachable($ch) {
+	// curl follows redirects, so the host that failed can be a redirect target. The checks before each request only
+	// know the address they are about to ask, so note that one too: otherwise every later image on a registry that
+	// redirects to a dead host would wait for the same timeout again.
+	private static function noteUnreachable($ch, $requestedURL) {
 		if (in_array(curl_errno($ch), [CURLE_COULDNT_RESOLVE_HOST, CURLE_COULDNT_CONNECT, CURLE_OPERATION_TIMEDOUT], true)) {
 			self::$unreachable[self::urlHost(curl_getinfo($ch, CURLINFO_EFFECTIVE_URL))] = true;
+			self::$unreachable[self::urlHost($requestedURL)] = true;
 		}
 	}
 
@@ -569,7 +573,7 @@ class DockerUpdate{
 			$ch = $getRegistryHandle($manifestURL, 'HEAD');
 			$reply = curl_exec($ch);
 			if (curl_errno($ch) !== 0) {
-				self::noteUnreachable($ch);
+				self::noteUnreachable($ch, $manifestURL);
 				//$this->debug('Error: curl error getting manifest: '.curl_error($ch));
 				return null;
 			}
@@ -612,7 +616,7 @@ class DockerUpdate{
 					if (!empty($tokenAuth['password'])) curl_setopt($ch, CURLOPT_USERPWD, $tokenAuth['username'].':'.$tokenAuth['password']);
 					$reply = curl_exec($ch);
 					if (curl_errno($ch) !== 0) {
-						self::noteUnreachable($ch);
+						self::noteUnreachable($ch, $url);
 						return null;
 					}
 					$reply_json = json_decode($reply, true);
@@ -639,7 +643,7 @@ class DockerUpdate{
 			curl_setopt($digest_ch, CURLOPT_HTTPHEADER, $header);
 			$reply = curl_exec($digest_ch);
 			if (curl_errno($digest_ch) !== 0) {
-				self::noteUnreachable($digest_ch);
+				self::noteUnreachable($digest_ch, $manifestURL);
 				//$this->debug('Error: curl error getting manifest: '.curl_error($digest_ch));
 				return null;
 			}
