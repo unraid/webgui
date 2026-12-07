@@ -79,6 +79,15 @@ try {
   same(true, docker_cpu_isolation_reconcile($info, null, $update, $dir), 'explicit pin independent of isolation read failure');
   $info['HostConfig']['CpusetCpus'] = '';
   same(false, docker_cpu_isolation_reconcile($info, null, $update, $dir), 'invalid topology never opens an unpinned container');
+  same(false, docker_cpu_isolation_reconcile($info, $policy, fn() => false, $dir), 'initial update fails');
+  same(['', '0,1,2,3,4,5'], docker_cpu_isolation_read_record($info, $dir), 'pending first mask');
+  same(true, docker_cpu_isolation_reconcile($info, $noIsolation, $update, $dir), 'isolation removed before initial update succeeds');
+  same([], docker_cpu_isolation_read_record($info, $dir), 'retire unapplied pending mask');
+  $info['HostConfig']['CpusetCpus'] = '0-5';
+  same('0-5', docker_cpu_isolation_user_pin($info, docker_cpu_isolation_read_record($info, $dir)), 'explicit pin matching abandoned target stays explicit');
+  same(true, docker_cpu_isolation_reconcile($info, $noIsolation, $update, $dir), 'do not widen abandoned-target explicit pin');
+  same(2, count($calls), 'explicit pin is not rewritten');
+
 } finally {
   foreach (glob("$dir/*") ?: [] as $path) unlink($path);
   rmdir($dir);

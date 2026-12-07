@@ -9,7 +9,14 @@ if [[ $1 == create || $1 == run ]]; then
   for ((i=1; i<${#args[@]}; i++)); do
     case "${args[i]}" in
       --) boundary=$i; break ;;
-      net.unraid.docker.managed=dockerman|--label=net.unraid.docker.managed=dockerman|-l=net.unraid.docker.managed=dockerman) managed=true ;;
+      --label=net.unraid.docker.managed=dockerman|-l=net.unraid.docker.managed=dockerman) managed=true ;;
+      -l|--label)
+        # A separate label value is data, even when it resembles a CPU option.
+        if (( i+1 < ${#args[@]} )); then
+          ((i++))
+          [[ ${args[i]} == net.unraid.docker.managed=dockerman ]] && managed=true
+        fi
+        ;;
       --cpuset-cpus=) pinned=false ;;
       --cpuset-cpus=*) pinned=true ;;
       --cpuset-cpus)

@@ -96,6 +96,11 @@ function docker_cpu_isolation_reconcile($info, $policy, $update, $dir = DOCKER_C
   if ($policy === null && docker_cpu_isolation_user_pin($info, $record) === '') return false;
   $target = docker_cpu_isolation_target($info, $record, $policy);
   if ($target === null) {
+    // An unapplied first update must not claim a future explicit pin after
+    // isolation has been removed and the container is still unpinned.
+    if ($current === '' && $record !== null && $record !== []) {
+      return docker_cpu_isolation_write_record($path, []);
+    }
     // Suppress an obsolete creation label or migration record if somebody
     // has since assigned a different explicit CPU set outside DockerMan.
     if ($current !== '' && docker_cpu_isolation_user_pin($info, $record) !== '' &&

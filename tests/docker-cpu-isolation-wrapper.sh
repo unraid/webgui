@@ -33,6 +33,8 @@ compare "$(printf '%s\n' run -d -l "$managed" --cpuset-cpus 6,7 -- image)" run -
 compare "$(printf '%s\n' create -l "$managed" --cpuset-cpus=6,7 -- image)" create -l "$managed" --cpuset-cpus=6,7 -- image
 compare "$(printf '%s\n' create -l "$managed" --cpuset-cpus= "--cpuset-cpus=$CPUSET" "--label=net.unraid.docker.cpuset.default=$CPUSET" -- image)" create -l "$managed" --cpuset-cpus= -- image
 compare "$(printf '%s\n' create -l "$managed" --cpuset-cpus '' "--cpuset-cpus=$CPUSET" "--label=net.unraid.docker.cpuset.default=$CPUSET" -- image)" create -l "$managed" --cpuset-cpus '' -- image
+compare "$(printf '%s\n' create -l "$managed" --label --cpuset-cpus=6,7 "--cpuset-cpus=$CPUSET" "--label=net.unraid.docker.cpuset.default=$CPUSET" -- image)" create -l "$managed" --label --cpuset-cpus=6,7 -- image
+compare "$(printf '%s\n' create -l "$managed" -l --cpuset-cpus=6,7 "--cpuset-cpus=$CPUSET" "--label=net.unraid.docker.cpuset.default=$CPUSET" -- image)" create -l "$managed" -l --cpuset-cpus=6,7 -- image
 compare "$(printf '%s\n' create -- image)" create -- image
 compare "$(printf '%s\n' start container)" start container
 CPUSET='' compare "$(printf '%s\n' create -l "$managed" -- image)" create -l "$managed" -- image
