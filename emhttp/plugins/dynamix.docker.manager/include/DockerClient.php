@@ -71,9 +71,10 @@ class DockerTemplates {
 	// another).
 	private static $unreachable = [];
 
-	// host.example and host.example:443 are one key, http://host.example (port 80) and https://host.example (port 443)
-	// are two. curl reads an address without a scheme as http://, so this does too. null when no host can be read:
-	// such an address is neither skipped nor noted, so it cannot stand for another one.
+	// https://host.example and https://host.example:443 are one key (host.example:443), http://host.example (port 80)
+	// and https://host.example are two. curl reads an address without a scheme as http://, so this does too:
+	// host.example is host.example:80. null when no host can be read: such an address is neither skipped nor noted,
+	// so it cannot stand for another one.
 	private static function iconHostKey($url) {
 		$url = (string)$url;
 		if (!preg_match('@^[a-z][a-z0-9+.-]*://@i', $url)) $url = "http://$url";
@@ -99,27 +100,42 @@ class DockerTemplates {
 	}
 
 	public function download_url($url, $path='') {
-		$host = self::iconHostKey($url);
-		if ($host !== null && isset(self::$unreachable[$host])) {
-			if ($path) @unlink($path);
-			return false;
-		}
+		// Redirects are followed here, one hop at a time, so every hop is checked against the noted hosts first: an icon
+		// host that redirects to a host that did not answer is not waited for again. Same limits as before: 45 s for the
+		// whole download, 15 s to connect, 20 redirects (PHP's curl default), and the redirect schemes libcurl allows.
+		$deadline = microtime(true) + 45;
+		$out = false;
 		$ch = curl_init();
-		curl_setopt($ch, CURLOPT_URL, $url);
 		curl_setopt($ch, CURLOPT_FRESH_CONNECT, true);
 		curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-		curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 15);
-		curl_setopt($ch, CURLOPT_TIMEOUT, 45);
 		curl_setopt($ch, CURLOPT_ENCODING, "");
-		curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
+		curl_setopt($ch, CURLOPT_FOLLOWLOCATION, false);
 		curl_setopt($ch, CURLOPT_REFERER, "");
 		curl_setopt($ch, CURLOPT_FAILONERROR, true);
-		$out = curl_exec($ch) ?: false;
-		if (in_array(curl_errno($ch), [CURLE_COULDNT_RESOLVE_HOST, CURLE_COULDNT_CONNECT, CURLE_OPERATION_TIMEDOUT], true)) {
-			// curl follows redirects, so note the host where the request failed: the icon's own host only when it
-			// failed there. A redirect target that does not answer must not stop the icons this host serves itself.
-			$failedHost = self::iconHostKey(curl_getinfo($ch, CURLINFO_EFFECTIVE_URL));
-			if ($failedHost !== null) self::$unreachable[$failedHost] = true;
+		for ($hop = 0; $hop <= 20; $hop++) {
+			$host = self::iconHostKey($url);
+			if ($host !== null && isset(self::$unreachable[$host])) break;
+			$left = (int)(($deadline - microtime(true)) * 1000);
+			if ($left <= 0) break;
+			curl_setopt($ch, CURLOPT_URL, $url);
+			curl_setopt($ch, CURLOPT_CONNECTTIMEOUT_MS, min(15000, $left));
+			curl_setopt($ch, CURLOPT_TIMEOUT_MS, $left);
+			$body = curl_exec($ch);
+			if (in_array(curl_errno($ch), [CURLE_COULDNT_RESOLVE_HOST, CURLE_COULDNT_CONNECT, CURLE_OPERATION_TIMEDOUT], true)) {
+				// note the hop that failed, never the host that sent the redirect: that host may serve other icons itself
+				if ($host !== null) self::$unreachable[$host] = true;
+				break;
+			}
+			if ($body === false) break;
+			$code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+			$next = (string)curl_getinfo($ch, CURLINFO_REDIRECT_URL);
+			if ($code >= 300 && $code < 400 && $next !== '') {
+				if (!preg_match('@^(https?|ftps?)://@i', $next)) break;
+				$url = $next;
+				continue;
+			}
+			$out = $body ?: false;
+			break;
 		}
 		curl_close($ch);
 		if ($path && $out) file_put_contents($path,$out); elseif ($path) @unlink($path);
