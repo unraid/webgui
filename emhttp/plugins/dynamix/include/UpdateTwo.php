@@ -145,7 +145,12 @@ case 'ct':
 
 	/* get full template path */
 	$xml = $DockerTemplates->getUserTemplate($name);
-	list($cmd, $ct, $repository) = xmlToCommand($xml);
+	try {
+		list($cmd, $ct, $repository) = xmlToCommand($xml);
+	} catch (DockerTemplateValueException $e) {
+		$reply = ['error' => _('Docker template contains a value that cannot be accepted without modification. No changes were made to this container.')];
+		break;
+	}
 	$imageID = $DockerClient->getImageID($repository);
 
 	/* pull image */

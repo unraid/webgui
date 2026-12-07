@@ -163,7 +163,13 @@ foreach (explode('*',rawurldecode($argv[1])) as $value) {
     continue;
   }
   $xml = file_get_contents($tmpl);
-  [$cmd, $Name, $Repository] = xmlToCommand($tmpl);
+  try {
+    [$cmd, $Name, $Repository] = xmlToCommand($tmpl);
+  } catch (DockerTemplateValueException $e) {
+    write("addLog\0<span class='error'>"._('Docker template contains a value that cannot be accepted without modification. No changes were made to this container.')."</span>");
+    $failed = true;
+    continue;
+  }
   $Registry = getXmlVal($xml, "Registry");
   $Network = getXmlVal($xml, "Network");
   $ExtraNetworks = getXmlVal($xml, "ExtraNetworks");

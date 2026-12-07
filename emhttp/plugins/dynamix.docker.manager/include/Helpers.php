@@ -215,6 +215,9 @@ function postToXML($post, $setOwnership=false) {
   return $dom->saveXML();
 }
 
+// Configuration values must not change silently when template security filtering runs.
+class DockerTemplateValueException extends RuntimeException {}
+
 function xmlToVar($xml) {
   global $subnet;
   $xml                                 = is_file($xml) ? simplexml_load_file($xml) : simplexml_load_string($xml);
@@ -284,6 +287,9 @@ function xmlToVar($xml) {
           }
         }
         $c[$key] = strip_tags(html_entity_decode($value));
+        if (in_array($key, ['Target','Default','Value'], true) && $c[$key] !== $value) {
+          throw new DockerTemplateValueException();
+        }
       }
       $out['Config'][] = $c;
     }
@@ -381,7 +387,20 @@ function xmlToVar($xml) {
       }
     }
   }
+  // Keep the existing security filter. Refuse a change to command/configuration
+  // data instead of passing the changed value to the editor or Docker.
+  $original = $out;
   xmlSecurity($out);
+  foreach (['ExtraParams','PostArgs'] as $field) {
+    if ($out[$field] !== $original[$field]) throw new DockerTemplateValueException();
+  }
+  foreach ($out['Config'] as $index => $config) {
+    foreach (['Value','Default','Target'] as $field) {
+      if (($config[$field] ?? '') !== ($original['Config'][$index][$field] ?? '')) {
+        throw new DockerTemplateValueException();
+      }
+    }
+  }
   return $out;
 }
 

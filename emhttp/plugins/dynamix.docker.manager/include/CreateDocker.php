@@ -131,7 +131,13 @@ if (isset($_POST['contName'])) {
   $existing = _var($_POST,'existingContainer',false);
   $create_paths = $dry_run ? false : true;
   // Get the command line
-  [$cmd, $Name, $Repository] = xmlToCommand($postXML, $create_paths);
+  try {
+    [$cmd, $Name, $Repository] = xmlToCommand($postXML, $create_paths);
+  } catch (DockerTemplateValueException $e) {
+    http_response_code(400);
+    echo '<p class="error">'._('Docker template contains a value that cannot be accepted without modification. No changes were made to this container.').'</p>';
+    goto END;
+  }
   readfile("$docroot/plugins/dynamix.docker.manager/log.htm");
   echo '<link type="text/css" rel="stylesheet" href="'.autov("/plugins/dynamix.docker.manager/sheets/AddContainer.css",true).'">';
   if (!$dry_run) dockerUIBlockerScript(true);
@@ -269,7 +275,17 @@ if (isset($_POST['updateContainer']) || isset($_GET['updateContainer'])){
       continue;
     }
     $xml = file_get_contents($tmpl);
-    [$cmd, $Name, $Repository] = xmlToCommand($tmpl);
+    try {
+      [$cmd, $Name, $Repository] = xmlToCommand($tmpl);
+    } catch (DockerTemplateValueException $e) {
+      if ($echo) {
+        echo '<script>addLog('.json_encode('<p class="error">'._('Docker template contains a value that cannot be accepted without modification. No changes were made to this container.').'</p>', JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT).');</script>';
+        @flush();
+      } else {
+        http_response_code(400);
+      }
+      continue;
+    }
     $Registry = getXmlVal($xml, "Registry");
     $ExtraParams = getXmlVal($xml, "ExtraParams");
     $Network = getXmlVal($xml, "Network");
@@ -360,7 +376,13 @@ $xmlType = $xmlTemplate = '';
 if (isset($_GET['xmlTemplate'])) {
   [$xmlType, $xmlTemplate] = my_explode(':', unscript(urldecode($_GET['xmlTemplate'])));
   if (is_file($xmlTemplate)) {
-    $xml = xmlToVar($xmlTemplate);
+    try {
+      $xml = xmlToVar($xmlTemplate);
+    } catch (DockerTemplateValueException $e) {
+      http_response_code(400);
+      echo '<p class="error">'._('Docker template contains a value that cannot be accepted without modification. No changes were made to this container.').'</p>';
+      goto END;
+    }
     $templateName = $xml['Name'];
     if (preg_match('/^container:(.*)/', $xml['Network'])) {
       $xml['Network'] = explode(':', $xml['Network'], 2);
