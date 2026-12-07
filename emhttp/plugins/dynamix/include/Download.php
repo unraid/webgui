@@ -17,7 +17,7 @@ $file = $_POST['file']??'';
 
 function validpath($file) {
   global $docroot;
-  return is_string($file) && $file !== '' && basename($file) === $file
+  return is_string($file) && $file !== '' && strpos($file, "\0") === false && basename($file) === $file
     && realpath(dirname("$docroot/$file")) === realpath($docroot);
 }
 
@@ -28,7 +28,7 @@ function path_in_root($path, $root) {
 
 function validsource($source) {
   global $docroot;
-  if (!is_string($source) || $source === '') return '';
+  if (!is_string($source) || $source === '' || strpos($source, "\0") !== false) return '';
   $candidates = [$source];
   if ($source[0] !== '/' && basename($source) === $source) $candidates[] = "$docroot/$source";
   foreach (array_unique($candidates) as $candidate) {
@@ -53,7 +53,7 @@ case 'save':
   if (!validpath($file)) break;
   $source = validsource($_POST['source']??'');
   $opts = $_POST['opts'] ?? 'qlj';
-  if (!$source || !preg_match('/^[qlj]+$/', (string)$opts)) break;
+  if (!$source || !is_string($opts) || !preg_match('/^[qlj]+$/', $opts)) break;
   $destination = "$docroot/$file";
   if (is_link($destination) || (file_exists($destination) && !is_file($destination))) break;
   // Build a fresh archive beside the output so publishing it is one rename.
