@@ -764,7 +764,25 @@ docker_service_start(){
         rm -f $DOCKER_PIDFILE
       fi
     fi
-    nohup $UNSHARE --propagation slave -- $DOCKER -p $DOCKER_PIDFILE $DOCKER_OPTS >>$DOCKER_LOG 2>&1 &
+    # On cgroup v2, start dockerd in its own cgroup. dockerd checks for swap limit support
+    # by looking for memory.swap.max in its own cgroup, and the root cgroup never has that
+    # file (moby/moby#51480). There dockerd reports "No swap limit support" and gives every
+    # container with a memory limit unlimited swap, ignoring --memory-swap.
+    local CGROUP=
+    if [[ -f /sys/fs/cgroup/cgroup.controllers ]]; then
+      CGROUP=/sys/fs/cgroup/dockerd
+      mkdir -p $CGROUP 2>/dev/null
+      if [[ ! -w $CGROUP/cgroup.procs ]]; then
+        log "Cannot use $CGROUP, starting $DAEMON without its own cgroup (swap limits may be reported as unsupported)."
+        CGROUP=
+      fi
+    fi
+    if [[ -n $CGROUP ]]; then
+      # the shell moves itself into the cgroup, then execs unshare, which execs dockerd (same PID)
+      nohup sh -c 'echo $$ >"$0/cgroup.procs"; exec "$@"' $CGROUP $UNSHARE --propagation slave -- $DOCKER -p $DOCKER_PIDFILE $DOCKER_OPTS >>$DOCKER_LOG 2>&1 &
+    else
+      nohup $UNSHARE --propagation slave -- $DOCKER -p $DOCKER_PIDFILE $DOCKER_OPTS >>$DOCKER_LOG 2>&1 &
+    fi
     wait_daemon
     # after docket started, continue to accept non-docker IPv6 traffic on br0
     ip6tables -P FORWARD ACCEPT
