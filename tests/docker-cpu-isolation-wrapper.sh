@@ -38,11 +38,33 @@ compare "$(printf '%s\n' create -l "$managed" -l --cpuset-cpus=6,7 "--cpuset-cpu
 compare "$(printf '%s\n' create -l "$managed" --cpuset-cpus=3 -- image)" create -l "$managed" --cpuset-cpus=3 -- -- image
 CPUSET='' compare "$(printf '%s\n' create -l "$managed" -- image)" create -l "$managed" -- -- image
 compare "$(printf '%s\n' create -l "$managed" -e --cpuset-cpus=3 "--cpuset-cpus=$CPUSET" "--label=net.unraid.docker.cpuset.default=$CPUSET" -- image)" create -l "$managed" -e --cpuset-cpus=3 -- image
+compare "$(printf '%s\n' create -l "$managed" --health-cmd --cpuset-cpus=3 "--cpuset-cpus=$CPUSET" "--label=net.unraid.docker.cpuset.default=$CPUSET" -- image)" create -l "$managed" --health-cmd --cpuset-cpus=3 -- image
+compare "$(printf '%s\n' run -d -l "$managed" -ite --cpuset-cpus=3 "--cpuset-cpus=$CPUSET" "--label=net.unraid.docker.cpuset.default=$CPUSET" -- image)" run -d -l "$managed" -ite --cpuset-cpus=3 -- image
 compare "$(printf '%s\n' create -- image)" create -- image
 compare "$(printf '%s\n' start container)" start container
 CPUSET='' compare "$(printf '%s\n' create -l "$managed" -- image)" create -l "$managed" -- image
 if POLICY_FAIL=1 "$tmp/docker" create -l "$managed" -- image >/dev/null; then
   echo 'Invalid CPU policy must not start an unrestricted container' >&2
   exit 1
+fi
+# Audit the declared value-taking flags against the installed Docker 29 CLI.
+# The fake transport never sends these sentinel values to a Docker daemon.
+if command -v docker >/dev/null && command -v python3 >/dev/null &&
+   [[ $(docker --version) == 'Docker version 29.'* ]]; then
+  flags=$(docker run --help | python3 -c 'import re,sys
+for line in sys.stdin:
+    m = re.match(r"^\s*(?:-(\w),\s+)?(--[\w-]+) +([\w-]+) {2,}\S", line)
+    if m:
+        if m.group(1): print("-" + m.group(1))
+        print(m.group(2))')
+  [[ -n $flags ]]
+  count=0
+  while IFS= read -r flag; do
+    [[ $flag == --cpuset-cpus ]] && continue
+    compare "$(printf '%s\n' run -d -l "$managed" "$flag" --cpuset-cpus=6,7 "--cpuset-cpus=$CPUSET" "--label=net.unraid.docker.cpuset.default=$CPUSET" -- image)" run -d -l "$managed" "$flag" --cpuset-cpus=6,7 -- image
+    count=$((count+1))
+  done <<< "$flags"
+  [[ $count -gt 50 ]]
+  echo "Docker CLI value-taking option coverage: $count flags"
 fi
 echo 'Docker CPU isolation wrapper tests passed'

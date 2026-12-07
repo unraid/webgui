@@ -6,21 +6,18 @@ if [[ $1 == create || $1 == run ]]; then
   managed=false
   pinned=false
   boundary=-1
+  # The value-taking create/run options in Docker CLI 29.x, including
+  # aliases used by DockerMan. Consume their data before classifying options.
   for ((i=1; i<${#args[@]}; i++)); do
-    case "${args[i]}" in
+    arg=${args[i]}
+    case "$arg" in
       --) boundary=$i; break ;;
-      --label=net.unraid.docker.managed=dockerman|-l=net.unraid.docker.managed=dockerman) managed=true ;;
-      -l|--label)
-        # A separate label value is data, even when it resembles a CPU option.
+      --label=net.unraid.docker.managed=dockerman) managed=true ;;
+      --label)
         if (( i+1 < ${#args[@]} )); then
           ((i++))
           [[ ${args[i]} == net.unraid.docker.managed=dockerman ]] && managed=true
         fi
-        ;;
-      # Consume separate values for DockerMan options. A value resembling a
-      # flag or separator is not an option.
-      -e|--env|--env-file|-p|--publish|-v|--volume|--entrypoint|--name|--network|--net|--ip|--ip6|--mac-address|--pids-limit|--memory|-m|--device|--mount|--cap-add|--cap-drop|--hostname|-h|--user|-u|--workdir|-w|--cpuset-mems|--label-file)
-        if (( i+1 < ${#args[@]} )); then ((i++)); fi
         ;;
       --cpuset-cpus=) pinned=false ;;
       --cpuset-cpus=*) pinned=true ;;
@@ -30,6 +27,41 @@ if [[ $1 == create || $1 == run ]]; then
           ((i++))
           [[ -z ${args[i]} ]] && pinned=false
         fi
+        ;;
+      --add-host|--annotation|--attach|--blkio-weight|--blkio-weight-device|--cap-add|--cap-drop|--cgroup-parent|\
+--cgroupns|--cidfile|--cpu-period|--cpu-quota|--cpu-rt-period|--cpu-rt-runtime|--cpu-shares|--cpus|\
+--cpuset-mems|--detach-keys|--device|--device-cgroup-rule|--device-read-bps|--device-read-iops|\
+--device-write-bps|--device-write-iops|--dns|--dns-option|--dns-search|--domainname|--entrypoint|--env|\
+--env-file|--expose|--gpus|--group-add|--health-cmd|--health-interval|--health-retries|--health-start-interval|\
+--health-start-period|--health-timeout|--hostname|--ip|--ip6|--ipc|--isolation|--label-file|--link|\
+--link-local-ip|--log-driver|--log-opt|--mac-address|--memory|--memory-reservation|--memory-swap|\
+--memory-swappiness|--mount|--name|--net|--network|--net-alias|--network-alias|--oom-score-adj|--pid|\
+--pids-limit|--platform|--publish|--pull|--restart|--runtime|--security-opt|--shm-size|--stop-signal|\
+--stop-timeout|--storage-opt|--sysctl|--tmpfs|--ulimit|--user|--userns|--uts|--volume|--volume-driver|\
+--volumes-from|--workdir)
+        if (( i+1 < ${#args[@]} )); then ((i++)); fi
+        ;;
+      --*) ;; # Other long options are booleans or carry their value after =.
+      -?*)
+        # Docker accepts short flags in clusters, e.g. -ite VALUE, and
+        # attached values, e.g. -lKEY=VALUE. Only the value-taking flag ends
+        # the cluster; data cannot introduce another option.
+        for ((j=1; j<${#arg}; j++)); do
+          short=${arg:j:1}
+          case "$short" in
+            a|c|e|h|l|m|p|u|v|w)
+              value=${arg:j+1}
+              if [[ -z $value ]] && (( i+1 < ${#args[@]} )); then
+                ((i++)); value=${args[i]}
+              else
+                value=${value#=}
+              fi
+              [[ $short == l && $value == net.unraid.docker.managed=dockerman ]] && managed=true
+              break
+              ;;
+            =) break ;;
+          esac
+        done
         ;;
     esac
   done
