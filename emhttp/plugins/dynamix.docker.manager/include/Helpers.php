@@ -270,7 +270,12 @@ function xmlToVar($xml) {
   if (isset($xml->Config)) {
     foreach ($xml->Config as $config) {
       $c = [];
-      $c['Value'] = strlen(xml_decode($config)) ? xml_decode($config) : xml_decode($config['Default']);
+      $value = xml_decode($config);
+      $default = xml_decode($config['Default']);
+      if (!strlen($value) && xml_decode($config['Type']) === 'Variable' && str_contains($default, '|')) {
+        $default = explode('|', $default)[0];
+      }
+      $c['Value'] = strlen($value) ? $value : $default;
       foreach ($config->attributes() as $key => $value) {
         $value = xml_decode($value);
         if ($key == 'Mode') {

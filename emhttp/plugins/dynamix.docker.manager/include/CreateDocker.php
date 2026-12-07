@@ -1996,11 +1996,11 @@ function sanitizeDockerPreviewElement(tag) {
   if (/^<\/?(?:a|b|strong|i|em|u|code)>$/i.test(tag) || /^<br\s*\/?>$/i.test(tag)) {
     return tag.toLowerCase();
   }
-  var link = /^<a\s+href=(["'])([^<>]*?)\1(?:\s+target=(["'])_blank\3)?\s*>$/i.exec(tag);
+  var link = /^<a\s+href=(?:"([^"<>]*)"|'([^'<>]*)')(?:\s+target=(["'])_blank\3)?(?:\s+rel=(["'])noopener noreferrer\4)?\s*>$/i.exec(tag);
   if (link) {
     var url;
     try {
-      url = new URL(decodeDockerPreviewText(link[2]));
+      url = new URL(decodeDockerPreviewText(link[1] !== undefined ? link[1] : link[2]));
     } catch {
       return escapeDockerField(tag);
     }
@@ -2012,7 +2012,7 @@ function sanitizeDockerPreviewElement(tag) {
 }
 
 function renderDockerPreview(text) {
-  text = text.replace(/\[(a\s+href=[^\]\r\n]+)\]/gi,"<$1>")
+  text = text.replace(/\[(a\s+href=(?:"[^"\r\n]*"|'[^'\r\n]*')[^\]\r\n]*)\]/gi,"<$1>")
              .replace(/\[(\/?(?:a|b|strong|i|em|u|code)|br\s*\/?)\](?!\()/gi,"<$1>");
   // Handle code block indentation in authored templates.
   text = text.replaceAll("    ","&nbsp;&nbsp;&nbsp;&nbsp;");
