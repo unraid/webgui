@@ -131,16 +131,21 @@ TARBALL="$PLUGIN_DIR/REMOTE_TARBALL_PLACEHOLDER"
 PAYLOAD="$PLUGIN_DIR/payload"
 
 set -e
+exec 9>/var/lock/webgui-pr-plugins.lock
+flock -x 9
 echo "Extracting payload..."
 rm -rf "$PAYLOAD"
 mkdir -p "$PAYLOAD"
-tar -xzf "$TARBALL" -C "$PAYLOAD"
+tar --no-same-owner -xzf "$TARBALL" -C "$PAYLOAD"
 if [ -s "$PAYLOAD/binary_files.txt" ] || [ -s "$MANIFEST" ]; then
     echo "Binary preview updates require removing the previous plugin first."
     exit 1
 fi
 # Validate a complete text rebuild before touching installed files or metadata.
 TXN=$(mktemp -d /tmp/webgui-pr-update.XXXXXX)
+trap 'rm -rf "$TXN"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 STAGE="$TXN/stage"
 mkdir -p "$STAGE" "$TXN/live" "$TXN/metadata"
 : > "$TXN/files"
@@ -257,6 +262,18 @@ if [ -s "$PAYLOAD/binary_files.txt" ]; then
     done < "$PAYLOAD/binary_files.txt"
 fi
 
+# Other installed patches keep their declared modes. The replacement payload
+# wins for a shared path because it is the last patch applied in this rebuild.
+for other in /boot/config/plugins/webgui-pr-*; do
+    [ -d "$other" ] && [ "$other" != "$PLUGIN_DIR" ] || continue
+    if [ -f "$other/modes.txt" ]; then
+        while read -r mode sys; do
+            [ -n "$mode" ] && [ -n "$sys" ] || continue
+            [ ! -e "/$sys" ] || chmod "$mode" "/$sys"
+        done < "$other/modes.txt"
+    fi
+done
+
 # ---- Restore file modes ----------------------------------------------------
 # Unified diffs carry no permission bits, so patched/new text files land 0644
 # and lose any exec bit. Re-apply the modes recorded at build time. Persist
@@ -368,6 +385,8 @@ Link='nav-user'
 <FILE Run="/bin/bash" Method="remove">
 <INLINE>
 <![CDATA[
+exec 9>/var/lock/webgui-pr-plugins.lock
+flock -x 9
 echo "===================================="
 echo "WebGUI PR Test Plugin Removal"
 echo "===================================="
