@@ -148,7 +148,7 @@ case 'ct':
 	try {
 		list($cmd, $ct, $repository) = xmlToCommand($xml);
 	} catch (DockerTemplateValueException $e) {
-		$reply = ['error' => _('Docker template contains a value that cannot be accepted without modification. No changes were made to this container.')];
+		$reply = ['error' => htmlspecialchars(dockerTemplateValueMessage($e, $name), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')];
 		break;
 	}
 	$imageID = $DockerClient->getImageID($repository);

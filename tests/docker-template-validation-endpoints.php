@@ -1,0 +1,205 @@
+<?php
+// Local endpoint tests. All Docker operations are forbidden by the test doubles;
+// template files, configuration and response bodies stay in a temporary fixture.
+require dirname(__DIR__).'/emhttp/plugins/dynamix.docker.manager/include/Helpers.php';
+require __DIR__.'/fixtures/docker-template-values.php';
+
+function check($condition, $message) {
+  if (!$condition) throw new RuntimeException($message);
+}
+
+$repo = dirname(__DIR__);
+$root = sys_get_temp_dir().'/docker-template-endpoints-'.bin2hex(random_bytes(8));
+mkdir($root, 0700);
+
+function fixture($name, $contents) {
+  global $root;
+  $path = "$root/$name";
+  if (!is_dir(dirname($path))) mkdir(dirname($path), 0700, true);
+  file_put_contents($path, $contents);
+}
+
+function endpoint($script, $post, $get = []) {
+  global $root, $repo;
+  $process = proc_open(
+    [PHP_BINARY, '-d', 'short_open_tag=1', '-d', 'display_errors=stderr', '-d', 'disable_functions=exec,popen,shell_exec,system,passthru,proc_open', "$root/run.php", $root, "$repo/$script", json_encode($post), json_encode($get)],
+    [0 => ['pipe','r'], 1 => ['pipe','w'], 2 => ['pipe','w']], $pipes, $root
+  );
+  check(is_resource($process), 'Endpoint process must start');
+  fclose($pipes[0]);
+  $body = stream_get_contents($pipes[1]);
+  fclose($pipes[1]);
+  $errors = stream_get_contents($pipes[2]);
+  fclose($pipes[2]);
+  check(proc_close($process) === 0, "Endpoint failed: $errors");
+  check(preg_match('/^HTTP=(?:400|200)?\n$/D', $errors), "Unexpected endpoint diagnostics: $errors");
+  return [$body, str_contains($errors, 'HTTP=400')];
+}
+
+try {
+  fixture('run.php', <<<'RUN'
+<?php
+$docroot = $argv[1];
+$_POST = json_decode($argv[3], true, 512, JSON_THROW_ON_ERROR);
+$_GET = json_decode($argv[4], true, 512, JSON_THROW_ON_ERROR);
+$_SERVER['REQUEST_METHOD'] = $_GET ? 'GET' : 'POST';
+$_SERVER['DOCUMENT_ROOT'] = $docroot;
+class TestThemeHelper { function isLightTheme() { return true; } }
+$themeHelper = new TestThemeHelper();
+$driver = ['bridge'=>'bridge'];
+$tabbed = false;
+register_shutdown_function(function () { fwrite(STDERR, 'HTTP='.http_response_code()."\n"); });
+require $argv[2];
+RUN);
+  fixture('webGui/include/Helpers.php', <<<'STUB'
+<?php
+function _var($array, $key, $default = '') { return $array[$key] ?? $default; }
+function unscript($value) { return $value; }
+function parse_plugin_cfg(...$args) { return ['dockercfg'=>['DOCKER_AUTHORING_MODE'=>'no']]; }
+function exec($command, &$output = null, &$status = null) {
+  if ($_SERVER['REQUEST_METHOD'] !== 'GET') throw new RuntimeException('Unexpected command execution');
+  $output = [];
+  $status = 1;
+  return '';
+}
+function mk_option($selected, $value, $label) { return '<option>'.htmlspecialchars($label).'</option>'; }
+function my_explode($separator, $text) { return array_pad(explode($separator, $text, 2), 2, ''); }
+function my_preg_split($pattern, $text) { return array_pad(preg_split($pattern, $text), 2, ''); }
+function autov($path, ...$args) { return $path; }
+function file_put_contents_atomic($path, $contents) { file_put_contents($path, $contents); }
+STUB);
+  fixture('webGui/include/Wrappers.php', "<?php require_once __DIR__.'/Helpers.php';");
+  fixture('webGui/include/Translations.php', '<?php');
+  fixture('state/var.ini', "NAME=test-host\ntimeZone=UTC\ncsrf_token=test\n");
+  fixture('plugins/dynamix.docker.manager/log.htm', '<div>Test log</div>');
+  fixture('plugins/dynamix.docker.manager/include/DockerClient.php', '<?php require_once '.var_export("$repo/emhttp/plugins/dynamix.docker.manager/include/Helpers.php", true).";\n".<<<'STUB'
+$dockerManPaths = ['templates-user' => "$docroot/templates", 'images' => "$docroot/images"];
+class DockerClient {
+  function getDockerContainers() {
+    if ($_SERVER['REQUEST_METHOD'] === 'GET') return [];
+    return [['Name'=>'first','CPUset'=>'0'], ['Name'=>'second','CPUset'=>'0']];
+  }
+  function doesContainerExist($name) {
+    if ($_SERVER['REQUEST_METHOD'] !== 'GET') throw new RuntimeException('Unexpected Docker action');
+    return true;
+  }
+  function __call($name, $args) { throw new RuntimeException("Unexpected Docker call: $name"); }
+}
+class DockerUpdate {}
+class DockerTemplates {
+  function getUserTemplatePath($name) { global $docroot; return "$docroot/templates/my-$name.xml"; }
+  function getUserTemplate($name) { return $this->getUserTemplatePath($name); }
+  function getIcon(...$args) { return 'unused-icon'; }
+}
+class DockerUtil {
+  static function custom() { return []; }
+  static function network($custom) { return ['bridge' => true]; }
+  static function cpus() { return ['0', '1']; }
+  static function host() { return '127.0.0.1'; }
+}
+STUB);
+
+  $create = 'emhttp/plugins/dynamix.docker.manager/include/CreateDocker.php';
+  $bad = '--label="note=<example>"';
+  $original = templateXml($bad);
+  fixture('templates/my-value-test.xml', $original);
+  $path = "$root/templates/my-value-test.xml";
+
+  // Render the actual GET editor with test doubles, including the existing
+  // filtered Settings payload and explicit repair control.
+  [$body, $badRequest] = endpoint($create, [], ['xmlTemplate'=>"edit:$path"]);
+  check(!$badRequest && str_contains($body, 'name="confirmTemplateRepair"'), 'Affected template opens in the editor with repair confirmation');
+  $html = new DOMDocument();
+  @$html->loadHTML($body);
+  $xpath = new DOMXPath($html);
+  check($xpath->query('//input[@name="confirmTemplateRepair" and @required and not(@checked)]')->length === 1, 'Repair checkbox must be unchecked and required');
+  check(str_contains($body, 'Nothing has been saved.'), 'Editor explains that the preview is not persisted');
+  check(str_contains($body, 'Extra Parameters') && !str_contains($body, '<example>'), 'Editor identifies the field without showing unfiltered markup');
+  check(file_get_contents($path) === $original, 'Opening affected editor must not write template');
+
+  // Applying or saving a newly submitted invalid value cannot replace the
+  // template, create a host directory or touch a container.
+  $post = templatePost($bad);
+  $post['confName'][] = 'Path';
+  $post['confTarget'][] = '/data';
+  $post['confDefault'][] = '';
+  $post['confValue'][] = "$root/not-created";
+  $post['confMode'][] = 'rw';
+  $post['confDescription'][] = 'Test';
+  $post['confType'][] = 'Path';
+  $post['confDisplay'][] = 'always';
+  $post['confRequired'][] = 'false';
+  $post['confMask'][] = 'false';
+  foreach ([false, true] as $dryRun) {
+    $request = $post;
+    if ($dryRun) $request['dryRun'] = 'true';
+    [$body, $badRequest] = endpoint($create, $request);
+    check($badRequest && str_contains($body, 'Extra Parameters'), 'Rejected submission must identify the field');
+    check(file_get_contents($path) === $original, 'Rejected submission must not write template');
+    check(!file_exists("$root/not-created"), 'Rejected submission must not create paths');
+  }
+
+  // A corrected preview cannot be saved accidentally, but can be saved after
+  // the explicit confirmation. Dry run exercises the real template write only.
+  $corrected = templatePost('--health-cmd="true 2>&1"', '', 'one  two');
+  $corrected['sourceTemplate'] = 'my-value-test.xml';
+  $corrected['existingContainer'] = 'value-test';
+  $corrected['dryRun'] = 'true';
+  [$body, $badRequest] = endpoint($create, $corrected);
+  check($badRequest && str_contains($body, 'Extra Parameters'), 'Unconfirmed repair must be refused');
+  check(file_get_contents($path) === $original, 'Unconfirmed repair must not write template');
+  // A create/import without an edit source cannot overwrite an affected
+  // destination, even with a confirmation intended for another template.
+  $other = $corrected;
+  unset($other['sourceTemplate'], $other['existingContainer']);
+  $other['confirmTemplateRepair'] = 'yes';
+  [$body, $badRequest] = endpoint($create, $other);
+  check($badRequest && str_contains($body, 'Extra Parameters'), 'Unreviewed affected destination must be refused');
+  check(file_get_contents($path) === $original, 'Destination rejection must not write template');
+  $corrected['confirmTemplateRepair'] = 'yes';
+  [$body, $badRequest] = endpoint($create, $corrected);
+  check(!$badRequest && str_contains($body, '<h2>COMMAND:</h2>'), 'Confirmed correction must save in dry run');
+  $subnet = ['bridge' => true];
+  check(xmlToVar($path)['ExtraParams'] === $corrected['contExtraParams'], 'Confirmed correction must retain exact redirection');
+  check(xmlToVar($path)['Config'][0]['Value'] === 'one  two', 'Confirmed correction must preserve repeated spaces');
+  [$body, $badRequest] = endpoint($create, [], ['xmlTemplate'=>"edit:$path"]);
+  check(!$badRequest && !str_contains($body, 'name="confirmTemplateRepair"'), 'Corrected template opens without a repair warning');
+
+  // A batch CPU assignment is all-or-nothing with respect to validation.
+  // First template is valid; second must prevent both writes.
+  $first = templatePost();
+  $first['contName'] = 'first';
+  $first['contCPUset'] = '0';
+  $second = templatePost($bad);
+  $second['contName'] = 'second';
+  $second['contCPUset'] = '0';
+  $firstXml = postToXML($first);
+  $secondXml = postToXML($second);
+  fixture('templates/my-first.xml', $firstXml);
+  fixture('templates/my-second.xml', $secondXml);
+  [$body] = endpoint('emhttp/plugins/dynamix/include/UpdateOne.php', [
+    'data' => json_encode(['id'=>'ct','names'=>'first;second','cpus'=>['first:1'=>'on','second:1'=>'on'],'cores'=>[]])
+  ]);
+  $reply = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
+  check(str_contains($reply['error'] ?? '', 'second') && str_contains($reply['error'] ?? '', 'Extra Parameters'), 'CPU rejection identifies the container and field');
+  check(file_get_contents("$root/templates/my-first.xml") === $firstXml, 'Batch rejection must leave first template unchanged');
+  check(file_get_contents("$root/templates/my-second.xml") === $secondXml, 'Batch rejection must leave second template unchanged');
+  [$body] = endpoint('emhttp/plugins/dynamix/include/UpdateTwo.php', ['id'=>'ct','name'=>'second']);
+  $reply = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
+  check(str_contains($reply['error'] ?? '', 'second') && str_contains($reply['error'] ?? '', 'Extra Parameters'), 'Runtime CPU update must refuse invalid template');
+
+  // In a muted batch update, every invalid container gets an actionable error.
+  $first['confValue'] = ['one &amp; two'];
+  fixture('templates/my-first.xml', postToXML($first));
+  [$body, $badRequest] = endpoint($create, ['updateContainer'=>'yes','ct'=>['first','second'],'confirmed'=>'yes','mute'=>'yes']);
+  check($badRequest && str_contains($body, 'first') && str_contains($body, 'Config #1 Value'), 'Batch update must identify first rejected container and field');
+  check(str_contains($body, 'second') && str_contains($body, 'Extra Parameters'), 'Batch update must identify second rejected container and field');
+  echo "Docker template endpoint regressions passed.\n";
+} finally {
+  $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
+  foreach ($files as $file) {
+    if ($file->isDir() && !$file->isLink()) rmdir($file->getPathname());
+    else unlink($file->getPathname());
+  }
+  rmdir($root);
+}
