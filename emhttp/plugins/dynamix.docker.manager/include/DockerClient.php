@@ -65,11 +65,23 @@ function var_split($item, $i=0) {
 
 class DockerTemplates {
 	public $verbose = false;
-	// Icon hosts (with the port when the address names one other than the scheme's default) that could not be
-	// resolved, refused the connection or timed out during this request. The Docker page and the Dashboard fetch
-	// missing icons while they render; without this, every container whose icon is on an unreachable host waited for
-	// the same timeout again (up to 45 s each, one after another).
+	// Icon hosts (host:port, see iconHostKey) that could not be resolved, refused the connection or timed out during
+	// this request. The Docker page and the Dashboard fetch missing icons while they render; without this, every
+	// container whose icon is on an unreachable host waited for the same timeout again (up to 45 s each, one after
+	// another).
 	private static $unreachable = [];
+
+	// host.example and host.example:443 are one key, http://host.example (port 80) and https://host.example (port 443)
+	// are two. curl reads an address without a scheme as http://, so this does too. null when no host can be read:
+	// such an address is neither skipped nor noted, so it cannot stand for another one.
+	private static function iconHostKey($url) {
+		$url = (string)$url;
+		if (!preg_match('@^[a-z][a-z0-9+.-]*://@i', $url)) $url = "http://$url";
+		$parts = parse_url($url) ?: [];
+		if (($parts['host'] ?? '') === '') return null;
+		$scheme = strtolower($parts['scheme']);
+		return strtolower($parts['host']).':'.($parts['port'] ?? (['http' => 80, 'https' => 443][$scheme] ?? $scheme));
+	}
 
 	private function debug($m) {
 		if ($this->verbose) echo $m."\n";
@@ -87,11 +99,8 @@ class DockerTemplates {
 	}
 
 	public function download_url($url, $path='') {
-		$parts = parse_url((string)$url) ?: [];
-		// host.example and host.example:443 (or :80 for http) are the same server: give them one key.
-		$defaultPort = strtolower($parts['scheme'] ?? '') === 'http' ? 80 : 443;
-		$host = strtolower($parts['host'] ?? '').(($parts['port'] ?? $defaultPort) !== $defaultPort ? ':'.$parts['port'] : '');
-		if (isset(self::$unreachable[$host])) {
+		$host = self::iconHostKey($url);
+		if ($host !== null && isset(self::$unreachable[$host])) {
 			if ($path) @unlink($path);
 			return false;
 		}
@@ -107,7 +116,10 @@ class DockerTemplates {
 		curl_setopt($ch, CURLOPT_FAILONERROR, true);
 		$out = curl_exec($ch) ?: false;
 		if (in_array(curl_errno($ch), [CURLE_COULDNT_RESOLVE_HOST, CURLE_COULDNT_CONNECT, CURLE_OPERATION_TIMEDOUT], true)) {
-			self::$unreachable[$host] = true;
+			// curl follows redirects, so note the host where the request failed: the icon's own host only when it
+			// failed there. A redirect target that does not answer must not stop the icons this host serves itself.
+			$failedHost = self::iconHostKey(curl_getinfo($ch, CURLINFO_EFFECTIVE_URL));
+			if ($failedHost !== null) self::$unreachable[$failedHost] = true;
 		}
 		curl_close($ch);
 		if ($path && $out) file_put_contents($path,$out); elseif ($path) @unlink($path);
