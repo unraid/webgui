@@ -29,6 +29,7 @@ require_once "$docroot/webGui/include/Helpers.php";
 require_once "$docroot/webGui/include/Wrappers.php";
 require_once "$docroot/webGui/include/publish.php";
 require_once "$docroot/webGui/include/DiagnosticsAnonymizer.php";
+require_once "$docroot/webGui/include/DiagnosticsDetails.php";
 
 if (is_file('/boot/syslinux/syslinux.cfg')) {
   $bootenv = '/boot/syslinux';
@@ -595,6 +596,8 @@ $lsof = $all
 run($lsof."|todos >".escapeshellarg("/$diag/system/lsof.txt"));
 run("lsmod|sort 2>/dev/null|todos >".escapeshellarg("/$diag/system/lsmod.txt"));
 run("df -h 2>/dev/null|todos >".escapeshellarg("/$diag/system/df.txt"));
+// df blocks when a mount does not answer; run() then kills it after 30 s and the file stays empty
+if (!filesize("/$diag/system/df.txt")) file_put_contents("/$diag/system/df.txt","df did not finish within 30 seconds\r\n");
 run("ip -br a|awk '/^(eth|bond)[0-9]+ /{print \$1}'|sort",$ports);
 run("dmidecode -qt2|awk -F: '/^\tManufacturer:/{m=\$2};/^\tProduct Name:/{p=\$2} END{print m\" -\"p}' 2>/dev/null|todos >".escapeshellarg("/$diag/system/motherboard.txt"));
 run("dmidecode -qt0 2>/dev/null|todos >>".escapeshellarg("/$diag/system/motherboard.txt"));
@@ -866,6 +869,28 @@ foreach ($all_xml as $xml) {
   run("sed -ri 's/(passwd=).+/\\1.../' ".escapeshellarg("$xml"));
   anonymize_vm_names_in_file($xml);
 }
+
+// health details: counts, modes and package names only (no names or addresses)
+$health = array_merge(
+  diagnostics_details_mounts(),
+  diagnostics_details_phpfpm(),
+  diagnostics_details_boot_writes(),
+  diagnostics_details_boot_changes(),
+  diagnostics_details_runtime_owners(),
+  diagnostics_details_system_dirs(),
+  diagnostics_details_syslog_sources('/var/log/syslog'),
+  diagnostics_details_nut()
+);
+if (is_file('/var/run/dockerd.pid')) {
+  $status = $restarts = [];
+  // the last line carries docker's exit status; run() only sees the status of the shell
+  run("sh -c ".escapeshellarg("docker ps -a --format '{{.Status}}'; echo \"rc=\$?\""), $status, 10);
+  $last = array_pop($status) ?? '';
+  $statusExit = preg_match('/^rc=(\d+)$/', $last, $m) ? (int)$m[1] : 137;
+  run("docker ps -aq | xargs -r docker inspect --format '{{.RestartCount}}'", $restarts, 10);
+  $health = array_merge($health, diagnostics_details_docker($status, $restarts, $statusExit));
+}
+file_put_contents("/$diag/system/health.txt", implode("\r\n", $health)."\r\n");
 
 // copy syslog information (anonymize if applicable)
 foreach (glob("/var/log/syslog*") as $file) {
