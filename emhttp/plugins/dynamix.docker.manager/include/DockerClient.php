@@ -15,6 +15,7 @@
 $docroot ??= ($_SERVER['DOCUMENT_ROOT'] ?: '/usr/local/emhttp');
 require_once "$docroot/webGui/include/Wrappers.php";
 require_once "$docroot/plugins/dynamix.docker.manager/include/Helpers.php";
+require_once "$docroot/plugins/dynamix.docker.manager/include/CpuIsolation.php";
 
 // add translations
 if (_var($_SERVER,'REQUEST_URI')!='docker' && substr(_var($_SERVER,'REQUEST_URI'),0,7)!='/Docker') {
@@ -903,7 +904,14 @@ class DockerClient {
 		return $this->getDockerJSON("/containers/$id/json");
 	}
 
+	private function prepareContainerCpuIsolation($id) {
+		global $docroot;
+		exec(escapeshellarg("$docroot/plugins/dynamix.docker.manager/scripts/docker-cpu-isolation").' prepare '.escapeshellarg($id).' 2>&1', $output, $status);
+		return $status === 0;
+	}
+
 	public function startContainer($id) {
+		if (!$this->prepareContainerCpuIsolation($id)) return _('Could not apply CPU isolation');
 		$this->getDockerJSON("/containers/$id/start", 'POST', $code);
 		$this->flushCache($this::$containersCache);
 		addRoute($id); // add route for remote WireGuard access
@@ -930,6 +938,7 @@ class DockerClient {
 	}
 
 	public function restartContainer($id) {
+		if (!$this->prepareContainerCpuIsolation($id)) return _('Could not apply CPU isolation');
 		$this->getDockerJSON("/containers/$id/restart", 'POST', $code);
 		$this->flushCache($this::$containersCache);
 		addRoute($id); // add route for remote WireGuard access
@@ -1083,7 +1092,7 @@ class DockerClient {
 				$c['ComposeProject'] = $info['Config']['Labels']['com.docker.compose.project'];
 			}
 			[$net, $id]       = array_pad(explode(':',$c['NetworkMode']),2,'');
-			$c['CPUset']      = $info['HostConfig']['CpusetCpus'];
+			$c['CPUset']      = docker_cpu_isolation_user_pin($info, docker_cpu_isolation_read_record($info));
 			$c['BaseImage']   = $ct['Labels']['BASEIMAGE'] ?? false;
 			$c['Icon']        = $info['Config']['Labels']['net.unraid.docker.icon'] ?? false;
 			$c['Url']         = $info['Config']['Labels']['net.unraid.docker.webui'] ?? false;

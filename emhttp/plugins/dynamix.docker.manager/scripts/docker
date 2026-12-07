@@ -1,3 +1,32 @@
 #!/bin/bash
-# Just a wrapper.
+# WebGUI's Docker wrapper. The generated command separates Docker options
+# from the image and its arguments with --.
+if [[ $1 == create || $1 == run ]]; then
+  args=("$@")
+  managed=false
+  pinned=false
+  boundary=-1
+  for ((i=1; i<${#args[@]}; i++)); do
+    case "${args[i]}" in
+      --) boundary=$i; break ;;
+      net.unraid.docker.managed=dockerman|--label=net.unraid.docker.managed=dockerman|-l=net.unraid.docker.managed=dockerman) managed=true ;;
+      --cpuset-cpus=) pinned=false ;;
+      --cpuset-cpus=*) pinned=true ;;
+      --cpuset-cpus)
+        pinned=true
+        if (( i+1 < ${#args[@]} )); then
+          ((i++))
+          [[ -z ${args[i]} ]] && pinned=false
+        fi
+        ;;
+    esac
+  done
+  if $managed && ! $pinned && (( boundary > 0 )); then
+    cpus=$("$(dirname "$0")/docker-cpu-isolation" default) || exit 1
+    if [[ -n $cpus ]]; then
+      # Last option wins, including an explicitly empty cpuset in Extra Parameters.
+      set -- "${args[@]:0:boundary}" "--cpuset-cpus=$cpus" "--label=net.unraid.docker.cpuset.default=$cpus" "${args[@]:boundary}"
+    fi
+  fi
+fi
 exec /usr/bin/docker "$@"
