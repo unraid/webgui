@@ -587,6 +587,9 @@ class DockerUpdate{
 				$registryAuth = $DockerClient->getRegistryAuth($image, $authority);
 			}
 			$manifestURL = $resolvedManifestURL;
+			// The digest request below goes to this address, and its redirects can differ from the unauthenticated
+			// request's: if an earlier image's digest request failed there, do not wait for the same timeout again.
+			if (isset(self::$unreachable[self::urlHost($manifestURL)])) return null;
 			// curl includes intermediate headers; only the final response owns the auth challenge.
 			$responses = preg_split('/\r?\n\r?\n/', trim($reply));
 			$reply = end($responses);
