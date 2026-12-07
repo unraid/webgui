@@ -47,6 +47,11 @@ if POLICY_FAIL=1 "$tmp/docker" create -l "$managed" -- image >/dev/null; then
   echo 'Invalid CPU policy must not start an unrestricted container' >&2
   exit 1
 fi
+# Docker 29.8.2 source also registers hidden/deprecated, newly introduced
+# and OS-filtered flags; these are not all visible in the local --help.
+for flag in --dns-opt --net --net-alias --kernel-memory --umask --cpu-count --cpu-percent --io-maxbandwidth --io-maxiops --config --context --host --log-level --tlscacert --tlscert --tlskey -H; do
+  compare "$(printf '%s\n' run -d -l "$managed" "$flag" --cpuset-cpus=6,7 "--cpuset-cpus=$CPUSET" "--label=net.unraid.docker.cpuset.default=$CPUSET" -- image)" run -d -l "$managed" "$flag" --cpuset-cpus=6,7 -- image
+done
 # Audit the declared value-taking flags against the installed Docker 29 CLI.
 # The fake transport never sends these sentinel values to a Docker daemon.
 if command -v docker >/dev/null && command -v python3 >/dev/null &&
