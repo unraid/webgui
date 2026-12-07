@@ -90,7 +90,60 @@ PAYLOAD="$PLUGIN_DIR/payload"
 
 mkdir -p "$PLUGIN_DIR" "$BACKUP_DIR"
 
-# Preserve the working installation until the downloaded replacement validates.
+# Roll back THIS plugin's previous text changes by restoring the shipped
+# originals, then re-applying the other still-installed PR plugins so their
+# changes survive. (Deterministic: does not depend on reverse-patch context.)
+if [ -f "$PLUGIN_DIR/text_files.txt" ]; then
+    echo "Rolling back previous text changes..."
+    while IFS= read -r sys; do
+        [ -n "$sys" ] || continue
+        SYS="/$sys"
+        if [ -f "$PLUGIN_DIR/orig/$sys" ]; then
+            mkdir -p "$(dirname "$SYS")"; cp -f "$PLUGIN_DIR/orig/$sys" "$SYS"
+        else
+            rm -f "$SYS"   # file was newly added by this PR
+        fi
+    done < "$PLUGIN_DIR/text_files.txt"
+    for other in /boot/config/plugins/webgui-pr-*; do
+        [ -d "$other" ] || continue
+        [ "$other" == "$PLUGIN_DIR" ] && continue
+        [ -f "$other/applied.patch" ] || continue
+        # Non-blocking: all patches passed dry-run at install time, so failure here
+        # is a rare edge case worth surfacing rather than swallowing.
+        if ! patch -p1 -d / --forward --batch < "$other/applied.patch" >/dev/null 2>&1; then
+            echo "⚠️  Warning: could not re-apply $(basename "$other")'s changes; reinstall it or reboot to restore them"
+            logger -t webgui-pr "re-apply of $(basename "$other") patch failed during $(basename "$PLUGIN_DIR") rollback"
+        fi
+        # Re-applying the patch recreates any new files at 0644; restore modes.
+        if [ -f "$other/modes.txt" ]; then
+            while read -r mode sys; do
+                [ -n "$mode" ] && [ -n "$sys" ] || continue
+                [ -e "/$sys" ] && chmod "$mode" "/$sys"
+            done < "$other/modes.txt"
+        fi
+    done
+fi
+rm -f "$PATCH_APPLIED"
+rm -rf "$PLUGIN_DIR/orig"
+rm -f "$PLUGIN_DIR/modes.txt"
+: > "$PLUGIN_DIR/text_files.txt"
+
+# Restore any previously installed binary files
+if [ -f "$MANIFEST" ]; then
+    echo "Restoring binary files from previous version..."
+    while IFS='|' read -r system_file backup_file; do
+        [ -n "$system_file" ] || continue
+        if [ "$backup_file" == "NEW" ]; then
+            [ -e "$system_file" ] && { echo "Removing PR file: $system_file"; rm -f "$system_file"; }
+        elif [ -f "$backup_file" ]; then
+            echo "Restoring original: $system_file"
+            cp -fp "$backup_file" "$system_file"
+        fi
+    done < "$MANIFEST"
+fi
+
+: > "$MANIFEST"
+rm -rf "$PAYLOAD"
 echo "Ready for fresh install of PR files."
 ]]>
 </INLINE>
@@ -130,108 +183,36 @@ PATCH_APPLIED="$PLUGIN_DIR/applied.patch"
 TARBALL="$PLUGIN_DIR/REMOTE_TARBALL_PLACEHOLDER"
 PAYLOAD="$PLUGIN_DIR/payload"
 
-set -e
-exec 9>/var/lock/webgui-pr-plugins.lock
-flock -x 9
 echo "Extracting payload..."
 rm -rf "$PAYLOAD"
 mkdir -p "$PAYLOAD"
-tar --no-same-owner -xzf "$TARBALL" -C "$PAYLOAD"
-if [ -s "$PAYLOAD/binary_files.txt" ] || [ -s "$MANIFEST" ]; then
-    echo "Binary preview updates require removing the previous plugin first."
-    exit 1
-fi
-# Validate a complete text rebuild before touching installed files or metadata.
-TXN=$(mktemp -d /tmp/webgui-pr-update.XXXXXX)
-trap 'rm -rf "$TXN"' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-STAGE="$TXN/stage"
-mkdir -p "$STAGE" "$TXN/live" "$TXN/metadata"
-: > "$TXN/files"
-for list in "$PLUGIN_DIR/text_files.txt" "$PAYLOAD/text_files.txt"; do
-    [ ! -f "$list" ] || cat "$list" >> "$TXN/files"
-done
-for other in /boot/config/plugins/webgui-pr-*; do
-    [ -d "$other" ] && [ "$other" != "$PLUGIN_DIR" ] || continue
-    [ ! -f "$other/text_files.txt" ] || cat "$other/text_files.txt" >> "$TXN/files"
-done
-sort -u "$TXN/files" -o "$TXN/files"
-while IFS= read -r sys; do
-    [ -n "$sys" ] || continue
-    # Packages contain system-relative paths only.
-    case "$sys" in /*|../*|*/../*|*/..|..|'') echo "Invalid package path"; exit 1 ;; esac
-    mkdir -p "$STAGE/$(dirname "$sys")" "$TXN/live/$(dirname "$sys")"
-    if [ -e "/$sys" ] || [ -L "/$sys" ]; then
-        cp -a "/$sys" "$STAGE/$sys"
-        cp -a "/$sys" "$TXN/live/$sys"
-    fi
-    # Start with the previous baseline for files dropped by the new package.
-    if [ -f "$PLUGIN_DIR/text_files.txt" ] && grep -Fxq "$sys" "$PLUGIN_DIR/text_files.txt"; then
-        rm -f "$STAGE/$sys"
-        [ ! -f "$PLUGIN_DIR/orig/$sys" ] || cp -p "$PLUGIN_DIR/orig/$sys" "$STAGE/$sys"
-    fi
-    # Restore each installed patch's baseline before replaying it.
-    for other in /boot/config/plugins/webgui-pr-*; do
-        [ -d "$other" ] && [ "$other" != "$PLUGIN_DIR" ] || continue
-        if [ -f "$other/text_files.txt" ] && grep -Fxq "$sys" "$other/text_files.txt"; then
-            rm -f "$STAGE/$sys"
-            [ ! -f "$other/orig/$sys" ] || cp -p "$other/orig/$sys" "$STAGE/$sys"
-        fi
-    done
-    # The replacement package owns the baseline of its selected files.
-    if [ -f "$PAYLOAD/text_files.txt" ] && grep -Fxq "$sys" "$PAYLOAD/text_files.txt"; then
-        rm -f "$STAGE/$sys"
-        [ ! -f "$PAYLOAD/orig/$sys" ] || cp -p "$PAYLOAD/orig/$sys" "$STAGE/$sys"
-    fi
-done < "$TXN/files"
-for other in /boot/config/plugins/webgui-pr-*; do
-    [ -d "$other" ] && [ "$other" != "$PLUGIN_DIR" ] || continue
-    if [ -s "$other/applied.patch" ]; then
-        patch -p1 -d "$STAGE" --forward --batch < "$other/applied.patch" || { rm -rf "$TXN"; exit 1; }
-    fi
-done
+tar -xzf "$TARBALL" -C "$PAYLOAD"
+: > "$MANIFEST"
+
+# ---- Text changes: apply unified diff -------------------------------------
 if [ -s "$PAYLOAD/pr.patch" ]; then
-    patch -p1 -d "$STAGE" --forward --batch < "$PAYLOAD/pr.patch" || { rm -rf "$TXN"; exit 1; }
-fi
-# Keep the last known working metadata until the entire installation succeeds.
-for item in orig backups applied.patch modes.txt text_files.txt installed_files.txt; do
-    [ ! -e "$PLUGIN_DIR/$item" ] || cp -a "$PLUGIN_DIR/$item" "$TXN/metadata/$item"
-done
-rollback_update() {
-    status=$?
-    trap - EXIT INT TERM
-    if [ "$status" -ne 0 ]; then
-        while IFS= read -r sys; do
-            [ -n "$sys" ] || continue
-            rm -f "/$sys"
-            if [ -e "$TXN/live/$sys" ] || [ -L "$TXN/live/$sys" ]; then
-                mkdir -p "$(dirname "/$sys")"; cp -a "$TXN/live/$sys" "/$sys"
-            fi
-        done < "$TXN/files"
-        for item in orig backups applied.patch modes.txt text_files.txt installed_files.txt; do
-            rm -rf "$PLUGIN_DIR/$item"
-            [ ! -e "$TXN/metadata/$item" ] || cp -a "$TXN/metadata/$item" "$PLUGIN_DIR/$item"
-        done
-        echo "Preview update failed; previous files and recovery metadata restored."
+    echo "Checking patch applies cleanly..."
+    if ! patch -p1 -d / --dry-run --forward --batch < "$PAYLOAD/pr.patch" > /tmp/pr_patch_check.txt 2>&1; then
+        echo ""
+        echo "❌ Install aborted: this PR's changes do not apply cleanly."
+        echo "   Another installed PR plugin likely edits the same lines."
+        echo "------------------------------------------------------------"
+        grep -Ei 'FAILED|can.t find file|hunk' /tmp/pr_patch_check.txt || cat /tmp/pr_patch_check.txt
+        echo "------------------------------------------------------------"
+        echo "Remove the conflicting webgui-pr-* plugin and try again."
+        rm -f /tmp/pr_patch_check.txt
+        exit 1
     fi
-    rm -rf "$TXN"
-    exit "$status"
-}
-trap rollback_update EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-while IFS= read -r sys; do
-    [ -n "$sys" ] || continue
-    mkdir -p "$(dirname "/$sys")"
-    rm -f "/$sys"
-    [ ! -e "$STAGE/$sys" ] || cp -a "$STAGE/$sys" "/$sys"
-done < "$TXN/files"
-rm -f "$PATCH_APPLIED"
-rm -rf "$PLUGIN_DIR/orig"
-[ ! -d "$PAYLOAD/orig" ] || cp -a "$PAYLOAD/orig" "$PLUGIN_DIR/orig"
-[ ! -f "$PAYLOAD/pr.patch" ] || cp -p "$PAYLOAD/pr.patch" "$PATCH_APPLIED"
-[ ! -f "$PAYLOAD/text_files.txt" ] || cp -p "$PAYLOAD/text_files.txt" "$PLUGIN_DIR/text_files.txt"
+    rm -f /tmp/pr_patch_check.txt
+    echo "Applying patch..."
+    patch -p1 -d / --forward --batch < "$PAYLOAD/pr.patch"
+    cp -f "$PAYLOAD/pr.patch" "$PATCH_APPLIED"
+    # Persist the originals + file list so removal can rebuild deterministically
+    rm -rf "$PLUGIN_DIR/orig"
+    [ -d "$PAYLOAD/orig" ] && cp -a "$PAYLOAD/orig" "$PLUGIN_DIR/orig"
+    [ -f "$PAYLOAD/text_files.txt" ] && cp -f "$PAYLOAD/text_files.txt" "$PLUGIN_DIR/text_files.txt"
+    echo "✅ Patch applied"
+fi
 
 # ---- Binary changes: whole-file replace (cannot be merged) -----------------
 if [ -s "$PAYLOAD/binary_files.txt" ]; then
@@ -261,18 +242,6 @@ if [ -s "$PAYLOAD/binary_files.txt" ]; then
         echo "Installed binary: $SYS"
     done < "$PAYLOAD/binary_files.txt"
 fi
-
-# Other installed patches keep their declared modes. The replacement payload
-# wins for a shared path because it is the last patch applied in this rebuild.
-for other in /boot/config/plugins/webgui-pr-*; do
-    [ -d "$other" ] && [ "$other" != "$PLUGIN_DIR" ] || continue
-    if [ -f "$other/modes.txt" ]; then
-        while read -r mode sys; do
-            [ -n "$mode" ] && [ -n "$sys" ] || continue
-            [ ! -e "/$sys" ] || chmod "$mode" "/$sys"
-        done < "$other/modes.txt"
-    fi
-done
 
 # ---- Restore file modes ----------------------------------------------------
 # Unified diffs carry no permission bits, so patched/new text files land 0644
@@ -385,8 +354,6 @@ Link='nav-user'
 <FILE Run="/bin/bash" Method="remove">
 <INLINE>
 <![CDATA[
-exec 9>/var/lock/webgui-pr-plugins.lock
-flock -x 9
 echo "===================================="
 echo "WebGUI PR Test Plugin Removal"
 echo "===================================="
