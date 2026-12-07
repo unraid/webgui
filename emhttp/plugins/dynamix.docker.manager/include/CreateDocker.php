@@ -130,15 +130,7 @@ if (isset($_POST['contName'])) {
   $dry_run = isset($_POST['dryRun']) && $_POST['dryRun']=='true';
   $existing = _var($_POST,'existingContainer',false);
   $create_paths = $dry_run ? false : true;
-  // Get the command line
-  [$cmd, $Name, $Repository] = xmlToCommand($postXML, $create_paths);
-  readfile("$docroot/plugins/dynamix.docker.manager/log.htm");
-  echo '<link type="text/css" rel="stylesheet" href="'.autov("/plugins/dynamix.docker.manager/sheets/AddContainer.css",true).'">';
-  if (!$dry_run) dockerUIBlockerScript(true);
-  @flush();
-  // Saving the generated configuration file.
   $userTmplDir = $dockerManPaths['templates-user'];
-  if (!is_dir($userTmplDir)) mkdir($userTmplDir, 0777, true);
   $sourceTemplate = _var($_POST,'sourceTemplate',false);
   if ($sourceTemplate) $sourceTemplate = unscript(urldecode($sourceTemplate));
   $sourceUserTemplate = $sourceTemplate && basename($sourceTemplate)==$sourceTemplate && preg_match('/^my-[^\/\\\\]+\.xml$/', $sourceTemplate);
@@ -146,8 +138,37 @@ if (isset($_POST['contName'])) {
     $sourceTemplate = "$userTmplDir/$sourceTemplate";
     $sourceUserTemplate = is_file($sourceTemplate);
   }
+  // A filtered editor preview is not permission to overwrite the original.
+  // Validate both the editing source and the actual destination before paths
+  // or templates can be created. Confirmation applies only to the reviewed source.
+  try {
+    $parsed = validatePostedTemplateValues($postXML, $_POST);
+    $Name = $parsed['Name'];
+    $filename = null;
+    if ($Name && is_dir($userTmplDir)) {
+      $filename = ($sourceUserTemplate && $existing === $Name) ? $sourceTemplate : $DockerTemplates->getUserTemplatePath($Name);
+    }
+    if ($sourceUserTemplate && ($_POST['confirmTemplateRepair'] ?? '') !== 'yes') {
+      xmlToVar($sourceTemplate);
+    }
+    if ($filename && is_file($filename) && (!$sourceUserTemplate || $filename !== $sourceTemplate)) {
+      xmlToVar($filename);
+    }
+    [$cmd, $Name, $Repository] = xmlToCommand($postXML, $create_paths);
+  } catch (DockerTemplateValueException $e) {
+    http_response_code(400);
+    echo '<p class="error">'.htmlspecialchars(dockerTemplateValueMessage($e), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'</p>';
+    echo '<p>'._('No changes were made. Return to the editor and review the listed fields.').'</p>';
+    goto END;
+  }
+  readfile("$docroot/plugins/dynamix.docker.manager/log.htm");
+  echo '<link type="text/css" rel="stylesheet" href="'.autov("/plugins/dynamix.docker.manager/sheets/AddContainer.css",true).'">';
+  if (!$dry_run) dockerUIBlockerScript(true);
+  @flush();
+  // Saving the generated configuration file.
+  if (!is_dir($userTmplDir)) mkdir($userTmplDir, 0777, true);
   if ($Name) {
-    $filename = ($sourceUserTemplate && $existing === $Name) ? $sourceTemplate : $DockerTemplates->getUserTemplatePath($Name);
+    $filename ??= $DockerTemplates->getUserTemplatePath($Name);
     if (is_file($filename)) {
       $oldXML = simplexml_load_file($filename);
       if ($oldXML->Icon != $_POST['contIcon']) {
@@ -256,6 +277,7 @@ if (isset($_POST['updateContainer']) || isset($_GET['updateContainer'])){
     @flush();
   }
   $invalidContainers = [];
+  $templateErrors = [];
   foreach ($containers as $value) {
     $value = unscript(urldecode((string)$value));
     if (!preg_match('/\\A[A-Za-z0-9][A-Za-z0-9 ._-]*\\z/D',$value)) {
@@ -269,7 +291,18 @@ if (isset($_POST['updateContainer']) || isset($_GET['updateContainer'])){
       continue;
     }
     $xml = file_get_contents($tmpl);
-    [$cmd, $Name, $Repository] = xmlToCommand($tmpl);
+    try {
+      [$cmd, $Name, $Repository] = xmlToCommand($tmpl);
+    } catch (DockerTemplateValueException $e) {
+      $message = htmlspecialchars(dockerTemplateValueMessage($e, $value), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+      if ($echo) {
+        echo '<script>addLog('.json_encode('<p class="error">'.$message.'</p>', JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT).');</script>';
+        @flush();
+      } else {
+        $templateErrors[] = $message;
+      }
+      continue;
+    }
     $Registry = getXmlVal($xml, "Registry");
     $ExtraParams = getXmlVal($xml, "ExtraParams");
     $Network = getXmlVal($xml, "Network");
@@ -337,6 +370,10 @@ if (isset($_POST['updateContainer']) || isset($_GET['updateContainer'])){
       http_response_code(400);
     }
   }
+  if ($templateErrors) {
+    http_response_code(400);
+    foreach ($templateErrors as $message) echo '<p class="error">'.$message.'</p>';
+  }
   if ($echo) {
     dockerUIBlockerScript(false);
   }
@@ -357,10 +394,13 @@ if (isset($_POST['rmTemplate'])) {
 #########################
 
 $xmlType = $xmlTemplate = '';
+$repairFields = [];
 if (isset($_GET['xmlTemplate'])) {
   [$xmlType, $xmlTemplate] = my_explode(':', unscript(urldecode($_GET['xmlTemplate'])));
   if (is_file($xmlTemplate)) {
-    $xml = xmlToVar($xmlTemplate);
+    // Display the existing filtered values, never the unfiltered input.
+    // List any affected fields so the user can explicitly correct them.
+    $xml = xmlToVar($xmlTemplate, $repairFields);
     $templateName = $xml['Name'];
     if (preg_match('/^container:(.*)/', $xml['Network'])) {
       $xml['Network'] = explode(':', $xml['Network'], 2);
@@ -837,6 +877,10 @@ function removeConfig(num) {
 }
 
 function prepareConfig(form) {
+  if (form.confirmTemplateRepair && !form.confirmTemplateRepair.checked) {
+    swal("_(Review required)_", "_(Review and correct the listed template fields before applying changes.)_", "warning");
+    return false;
+  }
   var types = [], values = [], targets = [], vcpu = [];
   var myMAC = $(form).find('input[name="contMyMAC"]').val().trim().replaceAll('-', ':').toLowerCase();
   $(form).find('input[name="contMyMAC"]').val(myMAC);
@@ -1003,6 +1047,15 @@ if (isset($xml["Config"])) {
 <form markdown="1" method="POST" autocomplete="off" onsubmit="return prepareConfig(this)">
 <input type="hidden" name="csrf_token" value="<?=$var['csrf_token']?>">
 <input type="hidden" name="contCPUset" value="">
+<?if ($repairFields):?>
+<div role="alert" class="warning">
+  <p><strong>_(Docker template values need correction before applying changes)_</strong></p>
+  <p><?=htmlspecialchars(dockerTemplateFieldList($repairFields), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')?></p>
+  <p>_(The editor shows filtered values. Review and correct the listed fields, including fields in Advanced View. Nothing has been saved.)_</p>
+  <label><input type="checkbox" name="confirmTemplateRepair" value="yes" required> _(I have reviewed and corrected the listed values)_</label>
+</div>
+<?endif;?>
+
 <?if ($xmlType=='edit' && is_file($xmlTemplate) && dirname($xmlTemplate)==$dockerManPaths['templates-user']):?>
 <input type="hidden" name="sourceTemplate" value="<?=htmlspecialchars(basename($xmlTemplate))?>">
 <?endif;?>

@@ -145,7 +145,12 @@ case 'ct':
 
 	/* get full template path */
 	$xml = $DockerTemplates->getUserTemplate($name);
-	list($cmd, $ct, $repository) = xmlToCommand($xml);
+	try {
+		list($cmd, $ct, $repository) = xmlToCommand($xml);
+	} catch (DockerTemplateValueException $e) {
+		$reply = ['error' => htmlspecialchars(dockerTemplateValueMessage($e, $name), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')];
+		break;
+	}
 	$imageID = $DockerClient->getImageID($repository);
 
 	/* pull image */

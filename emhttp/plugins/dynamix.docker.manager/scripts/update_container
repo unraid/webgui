@@ -163,7 +163,13 @@ foreach (explode('*',rawurldecode($argv[1])) as $value) {
     continue;
   }
   $xml = file_get_contents($tmpl);
-  [$cmd, $Name, $Repository] = xmlToCommand($tmpl);
+  try {
+    [$cmd, $Name, $Repository] = xmlToCommand($tmpl);
+  } catch (DockerTemplateValueException $e) {
+    write("addLog\0<span class='error'>".htmlspecialchars(dockerTemplateValueMessage($e, $value), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')."</span>");
+    $failed = true;
+    continue;
+  }
   $Registry = getXmlVal($xml, "Registry");
   $Network = getXmlVal($xml, "Network");
   $ExtraNetworks = getXmlVal($xml, "ExtraNetworks");

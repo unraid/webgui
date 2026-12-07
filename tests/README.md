@@ -19,3 +19,19 @@ same-value selection, keyboard selection, clean search dismissal, native form
 values, wrapping and external labels, independent instances, disable/reset,
 destroy, and repeated initialization. Each fixture and browser is closed on exit;
 no HTTP server or appliance is needed.
+
+# Docker template value regression tests
+
+Run with PHP, DOM and SimpleXML:
+
+```sh
+php -d short_open_tag=1 tests/docker-template-values.php
+php -d short_open_tag=1 tests/docker-template-validation-endpoints.php
+```
+
+The first test covers accepted values, rejected transformations, and filtered
+editor previews. The second executes the real editor, create, dry-run, update and CPU
+assignment handlers with temporary templates and Docker test doubles. It checks
+that invalid input and unconfirmed repairs do not write templates, create paths
+or call Docker. No live Docker daemon or appliance is needed. Full browser and
+appliance validation is still required before release.

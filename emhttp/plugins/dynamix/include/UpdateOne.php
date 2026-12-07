@@ -65,6 +65,8 @@ switch ($data['id']) {
 		$DockerClient = new DockerClient();
 		$DockerTemplates = new DockerTemplates();
 		$containers = $DockerClient->getDockerContainers();
+		$subnet = DockerUtil::network(DockerUtil::custom());
+		$pending = [];
 		foreach ($map as $name => $cpuset) {
 			/* set full path of template file */
 			$file = $DockerTemplates->getUserTemplate($name);
@@ -80,12 +82,25 @@ switch ($data['id']) {
 			/* only act on changes */
 			foreach ($containers as $ct) if ($ct['Name'] == $name) break;
 			if ($ct['CPUset'] != $cpuset || strlen($ct['CPUset']) != strlen($cpuset)) {
-				$changes[] = $name;
-				/* used by UpdateTwo.php to read new assignments */
-				file_put_contents_atomic($file, $xml->saveXML());
-				exec("sed -ri 's/^(<CPUset)/  \\1/;s/><(\\/Container)/>\\n  <\\1/' \"$file\""); /* aftercare */
+				// Validate every changed template before writing any of them.
+				// UpdateTwo would otherwise refuse a rebuild after Step 1 saved it.
+				$updated = $xml->saveXML();
+				try {
+					xmlToVar($updated);
+				} catch (DockerTemplateValueException $e) {
+					$reply = ['error' => htmlspecialchars(dockerTemplateValueMessage($e, $name), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')];
+					break 2;
+				}
+				$pending[] = [$name, $file, $updated];
 			}
 		}
+		foreach ($pending as [$name, $file, $updated]) {
+			$changes[] = $name;
+			/* used by UpdateTwo.php to read new assignments */
+			file_put_contents_atomic($file, $updated);
+			exec("sed -ri 's/^(<CPUset)/  \\1/;s/><(\\/Container)/>\\n  <\\1/' \"$file\""); /* aftercare */
+		}
+
 		$reply = ['success' => (count($changes) ? implode(';', $changes) : '')];
 		break;
 	case 'is':

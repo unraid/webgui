@@ -32,7 +32,12 @@ $cpus   = DockerUtil::cpus();
 $tmpl   = $DockerTemplates->getUserTemplate($argv[1]);
 $xml    = file_get_contents($tmpl);
 
-[$cmd,$name,$repository] = xmlToCommand($tmpl);
+try {
+  [$cmd,$name,$repository] = xmlToCommand($tmpl);
+} catch (DockerTemplateValueException $e) {
+  fwrite(STDERR,dockerTemplateValueMessage($e)."\n");
+  exit(1);
+}
 $old = $DockerClient->getImageID($repository);
 
 removeContainer($name,false,false);
