@@ -870,27 +870,12 @@ foreach ($all_xml as $xml) {
   anonymize_vm_names_in_file($xml);
 }
 
-// health details: counts, modes and package names only (no names or addresses)
-$health = array_merge(
-  diagnostics_details_mounts(),
-  diagnostics_details_phpfpm(),
-  diagnostics_details_boot_writes(),
-  diagnostics_details_boot_changes(),
-  diagnostics_details_runtime_owners(),
-  diagnostics_details_system_dirs(),
-  diagnostics_details_syslog_sources('/var/log/syslog'),
-  diagnostics_details_nut()
-);
-if (is_file('/var/run/dockerd.pid')) {
-  $status = $restarts = [];
-  // the last line carries docker's exit status; run() only sees the status of the shell
-  run("sh -c ".escapeshellarg("docker ps -a --format '{{.Status}}'; echo \"rc=\$?\""), $status, 10);
-  $last = array_pop($status) ?? '';
-  $statusExit = preg_match('/^rc=(\d+)$/', $last, $m) ? (int)$m[1] : 137;
-  run("docker ps -aq | xargs -r docker inspect --format '{{.RestartCount}}'", $restarts, 10);
-  $health = array_merge($health, diagnostics_details_docker($status, $restarts, $statusExit));
-}
+// health details: counts, modes, package names and plugin folder names (see DiagnosticsDetails.php)
+$health = diagnostics_details_health('run', '', is_file('/var/run/dockerd.pid'));
 file_put_contents("/$diag/system/health.txt", implode("\r\n", $health)."\r\n");
+// masked like the other system files when -a is not given
+anonymize_domain_file("/$diag/system/health.txt");
+maskIP("/$diag/system/health.txt");
 
 // copy syslog information (anonymize if applicable)
 foreach (glob("/var/log/syslog*") as $file) {

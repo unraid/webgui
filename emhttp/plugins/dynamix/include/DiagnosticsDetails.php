@@ -1,13 +1,52 @@
 <?php
 // Small read-only health details for diagnostics (system/health.txt).
 // Every function takes a root prefix so it can be tested against fixture files.
-// Nothing here opens a disk device, so spun-down disks stay asleep, and nothing
-// prints names, addresses or file names: only counts, modes and package names.
+// Nothing here opens a disk device, so spun-down disks stay asleep. No file names, container
+// names or addresses are printed: counts, modes, package names, plugin folder names and syslog
+// program names; a listen address is reduced to its kind (see diagnostics_details_listen_kind).
 
 function diagnostics_details_read($file)
 {
   $text = @file_get_contents($file);
   return $text === false ? null : $text;
+}
+
+// Runs one helper. An exception or error in it gives one "unavailable" line instead of stopping
+// the diagnostics run (health.txt and everything collected after it would be lost). Only the
+// class name is printed: an exception message can hold a path or a file name.
+function diagnostics_details_safe($label, callable $fn, ...$args)
+{
+  try {
+    $out = $fn(...$args);
+    return is_array($out) ? $out : ["$label: unavailable (no result)"];
+  } catch (Throwable $e) {
+    return ["$label: unavailable (" . get_class($e) . ")"];
+  }
+}
+
+// The kind of a listen setting, never the address itself: "unix socket", "loopback",
+// "all interfaces" or "one address". Takes "addr", "addr:port", "[v6]:port" or a bare port
+// (php-fpm listens on all addresses for a bare port).
+function diagnostics_details_listen_kind($value)
+{
+  $v = trim((string)$value, " \t\"'");
+  if ($v === '') return 'not set';
+  if ($v[0] === '/') return 'unix socket';
+  if (ctype_digit($v)) return 'all interfaces';
+  if (preg_match('/^\[(.*)\](:\d+)?$/', $v, $m)) $v = $m[1];
+  elseif (substr_count($v, ':') === 1) $v = explode(':', $v)[0];
+  $v = strtolower($v);
+  if (in_array($v, ['0.0.0.0', '::', '*'], true)) return 'all interfaces';
+  if (in_array($v, ['127.0.0.1', '::1', 'localhost'], true)) return 'loopback';
+  return 'one address';
+}
+
+// Splits off the "rc=N" line a shell wrapper prints last. A missing line means the shell was
+// killed (run() uses timeout -s9), which counts as a failure, not as an empty result.
+function diagnostics_details_pop_rc(array &$lines)
+{
+  $last = array_pop($lines);
+  return preg_match('/^rc=(\d+)$/', trim((string)$last), $m) ? (int)$m[1] : 137;
 }
 
 // Mount table size and cgroup counts: a growing mount table or many dying cgroups
@@ -34,7 +73,13 @@ function diagnostics_details_phpfpm($root = '')
   $out = [];
   foreach (glob("$root/etc/php-fpm.d/*.conf") ?: [] as $file) {
     foreach (file($file, FILE_IGNORE_NEW_LINES) ?: [] as $line) {
-      if (preg_match('/^\s*(pm(\.[a-z_]+)?|request_terminate_timeout)\s*=\s*(\S+)/', $line, $m)) $out[] = basename($file) . ": $m[1] = $m[3]";
+      if (!preg_match('/^\s*(pm(\.[a-z_]+)?|request_terminate_timeout)\s*=\s*(\S+)/', $line, $m)) continue;
+      // pm.status_listen can be ip:port: print its kind only. Other values are printed when they
+      // are a number, a duration or a pm mode, otherwise only that they are set.
+      if (substr($m[1], -7) === '_listen') $value = diagnostics_details_listen_kind($m[3]);
+      elseif (preg_match('/^(\d+[smhd]?|static|dynamic|ondemand)$/', $m[3])) $value = $m[3];
+      else $value = '(set)';
+      $out[] = basename($file) . ": $m[1] = $value";
     }
   }
   return $out ?: ['php-fpm pool settings: unavailable'];
@@ -55,9 +100,10 @@ function diagnostics_details_boot_writes($root = '')
   return ['boot device writes: unavailable'];
 }
 
-// Files changed on the boot device in the last 24 hours, counted per folder
-// (plugin folders by name, other folders by their first two path parts). No file names.
-function diagnostics_details_boot_changes($root = '', $now = null, $days = 1)
+// Files changed on the boot device in the last 24 hours, counted per folder (plugin folders by
+// name, config folders by their first two path parts). No file names; a top-level folder that
+// Unraid does not create is counted as "other folder", since a user may name it after anything.
+function diagnostics_details_boot_changes($root = '', $now = null, $days = 1, $known = ['config', 'syslinux', 'EFI', 'EFI-', 'logs', 'previous', 'extra'])
 {
   $now = $now ?? time();
   $base = "$root/boot";
@@ -67,10 +113,11 @@ function diagnostics_details_boot_changes($root = '', $now = null, $days = 1)
   foreach ($it as $file) {
     if (!$file->isFile() || $file->getMTime() < $now - $days * 86400) continue;
     $rel = explode('/', substr($file->getPathname(), strlen($base) + 1));
-    if (($rel[0] ?? '') === 'config' && ($rel[1] ?? '') === 'plugins' && count($rel) > 3) $key = "config/plugins/$rel[2]";
+    if (count($rel) == 1) $key = '(top level)';
+    elseif (!in_array($rel[0], $known, true)) $key = '(other folder)';
+    elseif ($rel[0] === 'config' && ($rel[1] ?? '') === 'plugins' && count($rel) > 3) $key = "config/plugins/$rel[2]";
     elseif (count($rel) > 2) $key = "$rel[0]/$rel[1]";
-    elseif (count($rel) == 2) $key = $rel[0];
-    else $key = '(top level)';
+    else $key = $rel[0];
     $count[$key] = ($count[$key] ?? 0) + 1;
   }
   arsort($count);
@@ -106,9 +153,21 @@ function diagnostics_details_system_dirs($root = '')
   return $out;
 }
 
+// Shell commands for the two docker queries. Each runs as one `sh -c` so the timeout run()
+// puts in front covers every stage (in a plain pipeline it covers the first command only),
+// stderr is dropped so a client warning is not read as a container, and the exit status of
+// the docker commands is printed last as "rc=N" (run() only sees the status of the shell).
+function diagnostics_details_docker_commands()
+{
+  $status = "docker ps -a --format '{{.Status}}' 2>/dev/null; echo \"rc=\$?\"";
+  $restarts = "ids=\$(docker ps -aq 2>/dev/null) || { echo \"rc=\$?\"; exit 0; }; "
+    . "[ -z \"\$ids\" ] || echo \"\$ids\" | xargs docker inspect --format '{{.RestartCount}}' 2>/dev/null; echo \"rc=\$?\"";
+  return ['status' => 'sh -c ' . escapeshellarg($status), 'restarts' => 'sh -c ' . escapeshellarg($restarts)];
+}
+
 // Container states from `docker ps -a --format '{{.Status}}'` and restart counts from
 // `docker inspect --format '{{.RestartCount}}'`. No container names.
-function diagnostics_details_docker($statusLines, $restartLines, $statusExit = 0)
+function diagnostics_details_docker($statusLines, $restartLines, $statusExit = 0, $restartExit = 0)
 {
   // a failed or killed `docker ps` must not read as "no containers"
   if ($statusExit !== 0) return ["containers: unknown, docker ps failed (exit $statusExit)"];
@@ -129,7 +188,9 @@ function diagnostics_details_docker($statusLines, $restartLines, $statusExit = 0
   rsort($restarts);
   $out = ["containers: $total"];
   foreach ($states as $state => $n) $out[] = "containers $state: $n";
-  $out[] = 'highest restart counts: ' . ($restarts ? implode(' ', array_slice($restarts, 0, 5)) : 'none');
+  // "none" only for a query that worked; a failed one must not read as "no restarts"
+  if ($restartExit !== 0) $out[] = "highest restart counts: unknown, query failed (exit $restartExit)";
+  else $out[] = 'highest restart counts: ' . ($restarts ? implode(' ', array_slice($restarts, 0, 5)) : 'none');
   return $out;
 }
 
@@ -160,12 +221,40 @@ function diagnostics_details_nut($root = '')
   if (preg_match_all('/^\s*driver\s*=\s*"?([A-Za-z0-9_-]+)/m', $ups, $d)) $out[] = 'NUT drivers: ' . implode(', ', $d[1]);
   $upsd = diagnostics_details_read("$root/etc/nut/upsd.conf") ?? '';
   if (preg_match_all('/^\s*LISTEN\s+(\S+)/m', $upsd, $l)) {
-    $kinds = array_map(function ($a) {
-      if ($a === '0.0.0.0' || $a === '::' || $a === '*') return 'all interfaces';
-      if ($a === '127.0.0.1' || $a === '::1' || $a === 'localhost') return 'loopback';
-      return 'one address';
-    }, $l[1]);
+    $kinds = array_map('diagnostics_details_listen_kind', $l[1]);
     $out[] = 'NUT listens on: ' . implode(', ', array_unique($kinds));
   }
   return $out;
+}
+
+// All health lines. Each helper runs on its own (diagnostics_details_safe), so one that fails
+// gives an "unavailable" line and the others still report. $run is the diagnostics run():
+// ($cmd, &$out, $timeout).
+function diagnostics_details_health($run, $root = '', $docker = true)
+{
+  $health = [];
+  foreach ([
+    ['mounts', 'diagnostics_details_mounts', [$root]],
+    ['php-fpm pool settings', 'diagnostics_details_phpfpm', [$root]],
+    ['boot device writes', 'diagnostics_details_boot_writes', [$root]],
+    ['boot files changed in last 24h', 'diagnostics_details_boot_changes', [$root]],
+    ['runtime owners', 'diagnostics_details_runtime_owners', [$root]],
+    ['system folders', 'diagnostics_details_system_dirs', [$root]],
+    ['syslog sources', 'diagnostics_details_syslog_sources', ["$root/var/log/syslog"]],
+    ['NUT', 'diagnostics_details_nut', [$root]],
+  ] as [$label, $fn, $args]) {
+    $health = array_merge($health, diagnostics_details_safe($label, $fn, ...$args));
+  }
+  if ($docker) {
+    $health = array_merge($health, diagnostics_details_safe('containers', function () use ($run) {
+      $cmd = diagnostics_details_docker_commands();
+      $status = $restarts = [];
+      $run($cmd['status'], $status, 10);
+      $statusExit = diagnostics_details_pop_rc($status);
+      $run($cmd['restarts'], $restarts, 10);
+      $restartExit = diagnostics_details_pop_rc($restarts);
+      return diagnostics_details_docker($status, $restarts, $statusExit, $restartExit);
+    }));
+  }
+  return $health;
 }
