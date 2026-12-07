@@ -55,21 +55,26 @@ case 'save':
   $opts = $_POST['opts'] ?? 'qlj';
   if (!$source || !preg_match('/^[qlj]+$/', (string)$opts)) break;
   $destination = "$docroot/$file";
-  if (in_array(pathinfo($source,PATHINFO_EXTENSION),['txt','conf','png'])) {
-    exec('zip -'.(string)$opts.' '.escapeshellarg($destination).' '.escapeshellarg($source));
-  } else {
-    $directory = '/var/tmp/download-'.bin2hex(random_bytes(16));
-    if (!mkdir($directory, 0700)) break;
-    $tmp = $directory.'/'.basename($source).'.txt';
-    try {
+  if (is_link($destination) || (file_exists($destination) && !is_file($destination))) break;
+  // Build a fresh archive beside the output so publishing it is one rename.
+  $directory = "$docroot/.download-".bin2hex(random_bytes(16));
+  if (!mkdir($directory, 0700)) break;
+  $archive = "$directory/archive.zip";
+  $tmp = '';
+  try {
+    if (!in_array(pathinfo($source,PATHINFO_EXTENSION),['txt','conf','png'])) {
+      $tmp = $directory.'/'.basename($source).'.txt';
       if (!copy($source, $tmp)) break;
-      exec('zip -'.(string)$opts.' '.escapeshellarg($destination).' '.escapeshellarg($tmp));
-    } finally {
-      @unlink($tmp);
-      rmdir($directory);
+      $source = $tmp;
     }
+    exec('zip -'.(string)$opts.' '.escapeshellarg($archive).' '.escapeshellarg($source), $output, $status);
+    if ($status !== 0 || !is_file($archive) || !rename($archive, $destination)) break;
+    echo "/$file";
+  } finally {
+    if ($tmp !== '' && is_file($tmp)) unlink($tmp);
+    if (is_file($archive)) unlink($archive);
+    rmdir($directory);
   }
-  echo "/$file";
   break;
 case 'delete':
   if (validpath($file) && is_file("$docroot/$file")) unlink("$docroot/$file");
