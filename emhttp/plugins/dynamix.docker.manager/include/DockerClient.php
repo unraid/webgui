@@ -125,16 +125,19 @@ class DockerTemplates {
 		curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
 		curl_setopt($ch, CURLOPT_REFERER, "");
 		curl_setopt($ch, CURLOPT_FAILONERROR, true);
+		// With https_proxy set, the proxy's reply to CONNECT ("200 Connection established") comes from the proxy, not
+		// from the icon host: keep it out of the header callback below.
+		curl_setopt($ch, CURLOPT_SUPPRESS_CONNECT_HEADERS, true);
 		// curl follows the redirects, with its own limits. Each redirect is checked when its Location header arrives,
 		// before curl connects to the target: a target noted as unreachable ends the download there (a header callback
 		// that returns 0 makes curl_exec fail) instead of being waited for again.
 		$status = 0;
 		$answered = [];
 		curl_setopt($ch, CURLOPT_HEADERFUNCTION, function ($ch, $line) use (&$status, &$answered) {
-			if (preg_match('@^HTTP/\S+\s+(\d{3})@', $line, $m)) {
-				$status = (int)$m[1];
-				$answered[(string)self::iconHostKey(curl_getinfo($ch, CURLINFO_EFFECTIVE_URL))] = true;
-			}
+			// Every line curl passes here is part of the reply to the current address: an HTTP status line or header
+			// (1xx responses included) or an FTP server reply. That host answered, whatever the protocol.
+			$answered[(string)self::iconHostKey(curl_getinfo($ch, CURLINFO_EFFECTIVE_URL))] = true;
+			if (preg_match('@^HTTP/\S+\s+(\d{3})@', $line, $m)) $status = (int)$m[1];
 			elseif ($status >= 300 && $status < 400 && preg_match('@^Location:\s*(\S+)@i', $line, $m)) {
 				$next = self::redirectHostKey(curl_getinfo($ch, CURLINFO_EFFECTIVE_URL), $m[1]);
 				if ($next !== null && isset(self::$unreachable[$next])) return 0;
