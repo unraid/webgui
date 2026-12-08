@@ -83,8 +83,21 @@ jobs:
         if: steps.changed-files.outputs.has_changes == 'true'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
         run: |
           set -euo pipefail
+          # Build against the released runtime, not an older PR merge base.
+          # The checked-out merge contains current base-branch code too; its
+          # selected files must be installable on the release used for preview QA.
+          case "$BASE_BRANCH" in
+            master) release_line=7.4 ;;
+            7.3)    release_line=7.3 ;;
+            *) echo "Unsupported preview release branch: $BASE_BRANCH" >&2; exit 1 ;;
+          esac
+          runtime_tag=$(git tag --merged "$(git rev-parse HEAD^1)" --sort=-version:refname | awk -v prefix="$release_line." '!found && index($0,prefix)==1 && substr($0,length(prefix)+1) ~ /^[0-9]+$/ {print; found=1}')
+          [ -n "$runtime_tag" ] || { echo "No stable preview runtime for $BASE_BRANCH" >&2; exit 1; }
+          BASE_SHA=$(git rev-parse "$runtime_tag^{commit}")
+          echo "Preview runtime baseline: $runtime_tag ($BASE_SHA)"
           # Payload layout:
           #   build/pr.patch          unified diff of all changed TEXT files (system-relative paths)
           #   build/binary/<path>     whole copies of changed BINARY files (cannot be diffed)
