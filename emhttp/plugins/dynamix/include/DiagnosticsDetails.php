@@ -36,8 +36,15 @@ function diagnostics_details_listen_kind($value)
   if (preg_match('/^\[(.*)\](:\d+)?$/', $v, $m)) $v = $m[1];
   elseif (substr_count($v, ':') === 1) $v = explode(':', $v)[0];
   $v = strtolower($v);
-  if (in_array($v, ['0.0.0.0', '::', '*'], true)) return 'all interfaces';
-  if (in_array($v, ['127.0.0.1', '::1', 'localhost'], true)) return 'loopback';
+  if ($v === '*') return 'all interfaces';
+  if ($v === 'localhost') return 'loopback';
+  // compare addresses by value, not by spelling: 127.0.0.0/8 is all loopback, and ::ffff:127.0.0.2
+  // or 0:0:0:0:0:0:0:1 are the same addresses written another way
+  $bin = @inet_pton($v);
+  if ($bin === false) return 'one address';
+  if (strlen($bin) === 16 && substr($bin, 0, 12) === str_repeat("\0", 10) . "\xff\xff") $bin = substr($bin, 12);
+  if ($bin === str_repeat("\0", strlen($bin))) return 'all interfaces';
+  if (strlen($bin) === 4 ? $bin[0] === "\x7f" : $bin === str_repeat("\0", 15) . "\x01") return 'loopback';
   return 'one address';
 }
 
@@ -68,10 +75,14 @@ function diagnostics_details_mounts($root = '')
 }
 
 // php-fpm process manager settings (the "max_children" warning itself is in the syslog).
+// Pool files are numbered in name order ("pool 1", "pool 2"), not named: whoever adds a pool
+// chooses its file name.
 function diagnostics_details_phpfpm($root = '')
 {
   $out = [];
+  $pool = 0;
   foreach (glob("$root/etc/php-fpm.d/*.conf") ?: [] as $file) {
+    $pool++;
     foreach (file($file, FILE_IGNORE_NEW_LINES) ?: [] as $line) {
       if (!preg_match('/^\s*(pm(\.[a-z_]+)?|request_terminate_timeout)\s*=\s*(\S+)/', $line, $m)) continue;
       // pm.status_listen can be ip:port: print its kind only. Other values are printed when they
@@ -79,7 +90,7 @@ function diagnostics_details_phpfpm($root = '')
       if (substr($m[1], -7) === '_listen') $value = diagnostics_details_listen_kind($m[3]);
       elseif (preg_match('/^(\d+[smhd]?|static|dynamic|ondemand)$/', $m[3])) $value = $m[3];
       else $value = '(set)';
-      $out[] = basename($file) . ": $m[1] = $value";
+      $out[] = "pool $pool: $m[1] = $value";
     }
   }
   return $out ?: ['php-fpm pool settings: unavailable'];
@@ -101,23 +112,32 @@ function diagnostics_details_boot_writes($root = '')
 }
 
 // Files changed on the boot device in the last 24 hours, counted per folder (plugin folders by
-// name, config folders by their first two path parts). No file names; a top-level folder that
-// Unraid does not create is counted as "other folder", since a user may name it after anything.
-function diagnostics_details_boot_changes($root = '', $now = null, $days = 1, $known = ['config', 'syslinux', 'EFI', 'EFI-', 'logs', 'previous', 'extra'])
+// name, config folders by their first two path parts). No file names. Only folders the webGUI
+// itself creates or reads are named: the top-level folders below and the config folders in
+// $configKnown. Any other folder is counted as "(other folder)", since a user may name it after
+// anything. The boot device is FAT, so names are matched without regard to case.
+function diagnostics_details_boot_changes($root = '', $now = null, $days = 1,
+  $known = ['config', 'syslinux', 'EFI', 'EFI-', 'grub', 'logs', 'previous', 'extra', 'plugins', 'packages', 'unRAID5'],
+  $configKnown = ['plugins', 'plugins-nextboot', 'plugins-stale', 'plugins-error', 'plugins-removed', 'shares', 'pools',
+    'ssl', 'ssh', 'wireguard', 'modprobe.d', 'rsyslog.d', 'udev', 'history', 'default'])
 {
   $now = $now ?? time();
   $base = "$root/boot";
   if (!is_dir($base)) return ['boot changes: unavailable'];
+  $top = array_combine(array_map('strtolower', $known), $known);
+  $sub = array_combine(array_map('strtolower', $configKnown), $configKnown);
   $count = [];
   $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($base, FilesystemIterator::SKIP_DOTS));
   foreach ($it as $file) {
     if (!$file->isFile() || $file->getMTime() < $now - $days * 86400) continue;
     $rel = explode('/', substr($file->getPathname(), strlen($base) + 1));
+    $first = $top[strtolower($rel[0])] ?? null;
+    $second = count($rel) > 2 && $first === 'config' ? ($sub[strtolower($rel[1])] ?? '(other folder)') : null;
     if (count($rel) == 1) $key = '(top level)';
-    elseif (!in_array($rel[0], $known, true)) $key = '(other folder)';
-    elseif ($rel[0] === 'config' && ($rel[1] ?? '') === 'plugins' && count($rel) > 3) $key = "config/plugins/$rel[2]";
-    elseif (count($rel) > 2) $key = "$rel[0]/$rel[1]";
-    else $key = $rel[0];
+    elseif ($first === null) $key = '(other folder)';
+    elseif ($second === 'plugins' && count($rel) > 3) $key = "config/plugins/$rel[2]";
+    elseif ($second !== null) $key = "config/$second";
+    else $key = $first;
     $count[$key] = ($count[$key] ?? 0) + 1;
   }
   arsort($count);

@@ -38,20 +38,23 @@ assertSameLines(
 
 put("$root/etc/php-fpm.d/www.conf", "[www]\nuser = root\npm = ondemand\npm.max_children = 50\n;pm.start_servers = 9\nlisten = /var/run/php-fpm.sock\n"
   . "pm.status_listen = 192.0.2.20:9001\npm.status_path = /status-examplehost\nrequest_terminate_timeout = 60s\n");
+put("$root/etc/php-fpm.d/example-payroll.conf", "[example-payroll]\npm = dynamic\npm.max_children = 5\n");
 $fpm = diagnostics_details_phpfpm($root);
 assertSameLines(
   [
-    'www.conf: pm = ondemand',
-    'www.conf: pm.max_children = 50',
-    'www.conf: pm.status_listen = one address',
-    'www.conf: pm.status_path = (set)',
-    'www.conf: request_terminate_timeout = 60s',
+    'pool 1: pm = dynamic',
+    'pool 1: pm.max_children = 5',
+    'pool 2: pm = ondemand',
+    'pool 2: pm.max_children = 50',
+    'pool 2: pm.status_listen = one address',
+    'pool 2: pm.status_path = (set)',
+    'pool 2: request_terminate_timeout = 60s',
   ],
   $fpm,
-  'Only active pm settings are reported, listen addresses as their kind and free text as "(set)".'
+  'Only active pm settings are reported, per numbered pool file, listen addresses as their kind and free text as "(set)".'
 );
-if (preg_match('/192\.168|9001|examplehost/', implode("\n", $fpm))) {
-  throw new RuntimeException('php-fpm values that can hold an address or a name must not be printed.');
+if (preg_match('/192\.0\.2|9001|examplehost|payroll|www/', implode("\n", $fpm))) {
+  throw new RuntimeException('php-fpm values and pool file names that can hold an address or a name must not be printed.');
 }
 
 foreach ([
@@ -61,10 +64,17 @@ foreach ([
   '[::]:9001' => 'all interfaces',
   '*:9001' => 'all interfaces',
   '127.0.0.1:9001' => 'loopback',
+  '127.0.0.2:9001' => 'loopback',
+  '127.255.255.254' => 'loopback',
   '[::1]:9001' => 'loopback',
+  '0:0:0:0:0:0:0:1' => 'loopback',
+  '[::ffff:127.0.0.2]:9001' => 'loopback',
   'localhost' => 'loopback',
+  '[0:0:0:0:0:0:0:0]:9001' => 'all interfaces',
+  '198.51.100.1:9001' => 'one address',
+  '[::ffff:192.0.2.20]:9001' => 'one address',
   '192.0.2.20' => 'one address',
-  '[fd00::20]:9001' => 'one address',
+  '[2001:db8::20]:9001' => 'one address',
   'tower.example.net:9001' => 'one address',
   '' => 'not set',
 ] as $value => $kind) {
@@ -86,15 +96,23 @@ put("$root/boot/config/disk.cfg", 'x', $now - 60);
 put("$root/boot/syslinux/syslinux.cfg", 'x', $now - 60);
 put("$root/boot/examplehost.example.net-backup/2026/notes.txt", 'x', $now - 60);
 put("$root/boot/changes.txt", 'x', $now - 60);
+put("$root/boot/grub/grub.cfg", 'x', $now - 60);
+put("$root/boot/efi/boot/bootx64.efi", 'x', $now - 60);
+put("$root/boot/config/example-payroll/notes.txt", 'x', $now - 60);
+put("$root/boot/logs/examplehost-old/syslog.txt", 'x', $now - 60);
 $changes = diagnostics_details_boot_changes($root, $now);
 sort($changes);
 assertSameLines(
   [
     'boot files changed in last 24h: (other folder): 1',
     'boot files changed in last 24h: (top level): 1',
+    'boot files changed in last 24h: EFI: 1',
+    'boot files changed in last 24h: config/(other folder): 1',
     'boot files changed in last 24h: config/plugins/example.plugin: 1',
     'boot files changed in last 24h: config/shares: 1',
     'boot files changed in last 24h: config: 1',
+    'boot files changed in last 24h: grub: 1',
+    'boot files changed in last 24h: logs: 1',
     'boot files changed in last 24h: syslinux: 1',
   ],
   $changes,
