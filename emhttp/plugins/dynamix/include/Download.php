@@ -17,23 +17,64 @@ $file = $_POST['file']??'';
 
 function validpath($file) {
   global $docroot;
-  return realpath(dirname("$docroot/$file")) == $docroot;
+  return is_string($file) && $file !== '' && strpos($file, "\0") === false && basename($file) === $file
+    && realpath(dirname("$docroot/$file")) === realpath($docroot);
+}
+
+function path_in_root($path, $root) {
+  $root = realpath($root);
+  return $root !== false && ($path === $root || strncmp($path, $root.'/', strlen($root) + 1) === 0);
+}
+
+function validsource($source) {
+  global $docroot;
+  if (!is_string($source) || $source === '' || strpos($source, "\0") !== false) return '';
+  $candidates = [$source];
+  if ($source[0] !== '/' && basename($source) === $source) $candidates[] = "$docroot/$source";
+  foreach (array_unique($candidates) as $candidate) {
+    $path = realpath($candidate);
+    if ($path === false || !is_file($path)) continue;
+    // These are the only local sources exposed by the webGUI download flows.
+    if ($source[0] !== '/' && path_in_root($path, $docroot)
+      && basename($path) === $source && pathinfo($path, PATHINFO_EXTENSION) === 'txt') return $path;
+    if ($path === '/var/log/syslog' || $path === '/boot/logs/syslog-previous') return $path;
+    if ((path_in_root($path, '/etc/wireguard') || path_in_root($path, '/boot/config/wireguard'))
+      && in_array(pathinfo($path, PATHINFO_EXTENSION), ['conf','png'])) return $path;
+    $rsyslog = @parse_ini_file('/boot/config/rsyslog.cfg');
+    $folder = $rsyslog['server_folder'] ?? '';
+    if (!empty($rsyslog['local_server']) && $folder && path_in_root($path, $folder)
+      && preg_match('/^syslog-.*\.log$/', basename($path))) return $path;
+  }
+  return '';
 }
 
 switch ($_POST['cmd']) {
 case 'save':
   if (!validpath($file)) break;
-  $source = $_POST['source']??'';
+  $source = validsource($_POST['source']??'');
   $opts = $_POST['opts'] ?? 'qlj';
-  if ($source && in_array(pathinfo($source,PATHINFO_EXTENSION),['txt','conf','png'])) {
-    exec("zip -$opts ".escapeshellarg("$docroot/$file")." ".escapeshellarg($source));
-  } else {
-    $tmp = "/var/tmp/".basename($source).".txt";
-    copy($source, $tmp);
-    exec("zip -$opts ".escapeshellarg("$docroot/$file")." ".escapeshellarg($tmp));
-    @unlink($tmp);
+  if (!$source || !is_string($opts) || !preg_match('/^[qlj]+$/', $opts)) break;
+  $destination = "$docroot/$file";
+  if (is_link($destination) || (file_exists($destination) && !is_file($destination))) break;
+  // Build a fresh archive beside the output so publishing it is one rename.
+  $directory = "$docroot/.download-".bin2hex(random_bytes(16));
+  if (!mkdir($directory, 0700)) break;
+  $archive = "$directory/archive.zip";
+  $tmp = '';
+  try {
+    if (!in_array(pathinfo($source,PATHINFO_EXTENSION),['txt','conf','png'])) {
+      $tmp = $directory.'/'.basename($source).'.txt';
+      if (!copy($source, $tmp)) break;
+      $source = $tmp;
+    }
+    exec('zip -'.(string)$opts.' '.escapeshellarg($archive).' '.escapeshellarg($source), $output, $status);
+    if ($status !== 0 || !is_file($archive) || !rename($archive, $destination)) break;
+    echo "/$file";
+  } finally {
+    if ($tmp !== '' && is_file($tmp)) unlink($tmp);
+    if (is_file($archive)) unlink($archive);
+    rmdir($directory);
   }
-  echo "/$file";
   break;
 case 'delete':
   if (validpath($file) && is_file("$docroot/$file")) unlink("$docroot/$file");

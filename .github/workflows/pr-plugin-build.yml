@@ -45,6 +45,16 @@ jobs:
             echo "has_changes=true" >> "$GITHUB_OUTPUT"
           fi
       
+      - name: Check changed PHP syntax
+        if: steps.changed-files.outputs.has_changes == 'true'
+        run: |
+          set -euo pipefail
+          while IFS= read -r file; do
+            if [[ -f "$file" && "$file" == *.php ]]; then
+              php -d short_open_tag=1 -l "$file"
+            fi
+          done < changed_files.txt
+
       - name: Generate plugin version
         if: steps.changed-files.outputs.has_changes == 'true'
         id: version

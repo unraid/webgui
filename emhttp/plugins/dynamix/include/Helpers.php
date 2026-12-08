@@ -431,27 +431,31 @@ function my_mkdir($dirname, $permissions=0777, $recursive=false, $own="nobody", 
       $parent = str_replace('/mnt/user/', "/mnt/$realdisk/", $parent);
     }
   }
-  $fstype = trim(shell_exec(" stat -f -c '%T' $parent"));
+  $fstype = trim(shell_exec("stat -f -c '%T' ".escapeshellarg($parent)));
   $rtncode = false;
   write_logging("fstype:$fstype parent $parent dir name $dirname\n");
   switch ($fstype) {
     case "zfs":
       if (is_dir($parent.'/.zfs')) {
         write_logging("ZFS Volume\n");
-        $zfsdataset = trim(shell_exec("zfs list -H -o name  $parent"));
+        $zfsdataset = trim(shell_exec("zfs list -H -o name ".escapeshellarg($parent)));
         write_logging("Shell $zfsdataset\n");
         $zfsdataset .= str_replace($parent,"",$dirname);
         write_logging("Dataset $zfsdataset\n");
+        if (strlen($zfsdataset) > 255 || !preg_match('~^[A-Za-z0-9_.: -]+(?:/[A-Za-z0-9_.: -]+)*$~D', $zfsdataset)) {
+          write_logging("Invalid ZFS dataset name\n");
+          return 1;
+        }
         $zfsoutput = array();
-        if ($recursive) exec("zfs create -p \"$zfsdataset\"",$zfsoutput,$rtncode);else exec("zfs create \"$zfsdataset\"", $zfsoutput, $rtncode);
-        write_logging("Output: {$zfsoutput[0]} $rtncode");
+        if ($recursive) exec("zfs create -p ".escapeshellarg($zfsdataset),$zfsoutput,$rtncode);else exec("zfs create ".escapeshellarg($zfsdataset), $zfsoutput, $rtncode);
+        write_logging("Output: ".($zfsoutput[0] ?? '')." $rtncode");
         if ($rtncode == 0)  write_logging( " ZFS Command OK\n"); else  write_logging( "ZFS Command Fail\n");
       } else {write_logging("Not ZFS dataset\n");$rtncode = 1;}
-      if ($rtncode > 0) { mkdir($dirname, $permissions, $recursive); write_logging( "created dir:$dirname\n");} else chmod($zfsdataset, $permissions);
+      if ($rtncode > 0) { mkdir($dirname, $permissions, $recursive); write_logging( "created dir:$dirname\n");} else chmod($dirname, $permissions);
       break;
     case "btrfs":
       $btrfsoutput = array();
-      if ($recursive) exec("btrfs subvolume create --parents \"$dirname\"",$btrfsoutput,$rtncode); else exec("btrfs subvolume create \"$dirname\"", $btrfsoutput, $rtncode);
+      if ($recursive) exec("btrfs subvolume create --parents ".escapeshellarg($dirname),$btrfsoutput,$rtncode); else exec("btrfs subvolume create ".escapeshellarg($dirname), $btrfsoutput, $rtncode);
       if ($rtncode > 0) mkdir($dirname, $permissions, $recursive); else chmod($dirname, $permissions);
       break;
     default:

@@ -436,13 +436,13 @@ function xmlToCommand($xml, $create_paths=false) {
   $Labels        = [''];
   $Devices       = [''];
   // Bind Time
-  $Variables[]   = 'TZ="'.$var['timeZone'].'"';
+  $Variables[]   = escapeshellarg('TZ='.$var['timeZone']);
   // Add HOST_OS variable
   $Variables[]   = 'HOST_OS="Unraid"';
   // Add HOST_HOSTNAME variable
-  $Variables[]   = 'HOST_HOSTNAME="'.$var['NAME'].'"';
+  $Variables[]   = escapeshellarg('HOST_HOSTNAME='.$var['NAME']);
   // Add HOST_CONTAINERNAME variable
-  $Variables[]   = 'HOST_CONTAINERNAME="'.$xml['Name'].'"';
+  $Variables[]   = escapeshellarg('HOST_CONTAINERNAME='.$xml['Name']);
   // Docker labels for WebUI and Icon
   $Labels[]      = 'net.unraid.docker.managed=dockerman';
   if (strlen($xml['WebUI']))  $Labels[] = 'net.unraid.docker.webui='.escapeshellarg($xml['WebUI']);
