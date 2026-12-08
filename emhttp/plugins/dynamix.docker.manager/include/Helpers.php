@@ -20,7 +20,7 @@ function docker_env_option($name,$values) {
 
 function addRoute($ct) {
   // add static route(s) for remote WireGuard access
-  [$pid,$net] = array_pad(explode(' ',exec("docker inspect --format='{{.State.Pid}} {{.NetworkSettings.Networks}}' $ct")),2,'');
+  [$pid,$net] = array_pad(explode(' ',exec("docker inspect --format='{{.State.Pid}} {{.NetworkSettings.Networks}}' ".escapeshellarg($ct))),2,'');
   $net = substr($net,4,strpos($net,':')-4);
   if (!$pid || $net != 'br0') return;
   $thisip  = ipaddr();
@@ -442,7 +442,7 @@ function xmlToCommand($xml, $create_paths=false) {
   // Add HOST_HOSTNAME variable
   $Variables[]   = 'HOST_HOSTNAME="'.$var['NAME'].'"';
   // Add HOST_CONTAINERNAME variable
-  $Variables[]   = 'HOST_CONTAINERNAME="'.$xml['Name'].'"';
+  $Variables[]   = escapeshellarg('HOST_CONTAINERNAME='.$xml['Name']);
   // Docker labels for WebUI and Icon
   $Labels[]      = 'net.unraid.docker.managed=dockerman';
   if (strlen($xml['WebUI']))  $Labels[] = 'net.unraid.docker.webui='.escapeshellarg($xml['WebUI']);

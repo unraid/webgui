@@ -212,15 +212,18 @@ if (isset($_POST['contName'])) {
   // Extract real Entrypoint and Cmd from container for Tailscale
   if (isset($_POST['contTailscale']) && $_POST['contTailscale'] == 'on') {
     // Create preliminary base container but don't run it
-    exec("/usr/local/emhttp/plugins/dynamix.docker.manager/scripts/docker create --name '" . escapeshellarg($Name) . "' '" . escapeshellarg($Repository) . "'");
-    // Get Entrypoint and Cmd from docker inspect
-    $containerInfo = $DockerClient->getContainerDetails($Name);
-    $ts_env  = docker_env_option('ORG_ENTRYPOINT',$containerInfo['Config']['Entrypoint'] ?? []);
-    $ts_env .= docker_env_option('ORG_CMD',$containerInfo['Config']['Cmd'] ?? []);
-    // Insert Entrypoint and Cmd to docker command
-    $cmd = str_replace('-l net.unraid.docker.managed=dockerman', $ts_env . '-l net.unraid.docker.managed=dockerman' , $cmd);
-    // Remove preliminary container
-    exec("/usr/local/emhttp/plugins/dynamix.docker.manager/scripts/docker rm '" . escapeshellarg($Name) . "'");
+    $tsId = exec("/usr/local/emhttp/plugins/dynamix.docker.manager/scripts/docker create --name " . escapeshellarg($Name) . " " . escapeshellarg($Repository), $tsOut, $tsRc);
+    // Use and remove only the container created here (by its ID), never another container with this name
+    if ($tsRc === 0 && preg_match('/^[0-9a-f]{64}$/', $tsId)) {
+      // Get Entrypoint and Cmd from docker inspect
+      $containerInfo = $DockerClient->getContainerDetails($tsId);
+      $ts_env  = docker_env_option('ORG_ENTRYPOINT',$containerInfo['Config']['Entrypoint'] ?? []);
+      $ts_env .= docker_env_option('ORG_CMD',$containerInfo['Config']['Cmd'] ?? []);
+      // Insert Entrypoint and Cmd to docker command
+      $cmd = str_replace('-l net.unraid.docker.managed=dockerman', $ts_env . '-l net.unraid.docker.managed=dockerman' , $cmd);
+      // Remove preliminary container
+      exec("/usr/local/emhttp/plugins/dynamix.docker.manager/scripts/docker rm " . escapeshellarg($tsId));
+    }
   }
   if ($startContainer) $cmd = str_replace('/docker create ', '/docker run -d ', $cmd);
   execCommand($cmd);
@@ -309,15 +312,18 @@ if (isset($_POST['updateContainer']) || isset($_GET['updateContainer'])){
     // Extract real Entrypoint and Cmd from container for Tailscale
     if ($TS_Enabled == 'true') {
       // Create preliminary base container but don't run it
-      exec("/usr/local/emhttp/plugins/dynamix.docker.manager/scripts/docker create --name '" . escapeshellarg($Name) . "' '" . escapeshellarg($Repository) . "'");
-      // Get Entrypoint and Cmd from docker inspect
-      $containerInfo = $DockerClient->getContainerDetails($Name);
-      $ts_env  = docker_env_option('ORG_ENTRYPOINT',$containerInfo['Config']['Entrypoint'] ?? []);
-      $ts_env .= docker_env_option('ORG_CMD',$containerInfo['Config']['Cmd'] ?? []);
-      // Insert Entrypoint and Cmd to docker command
-      $cmd = str_replace('-l net.unraid.docker.managed=dockerman', $ts_env . '-l net.unraid.docker.managed=dockerman' , $cmd);
-      // Remove preliminary container
-      exec("/usr/local/emhttp/plugins/dynamix.docker.manager/scripts/docker rm '" . escapeshellarg($Name) . "'");
+      $tsId = exec("/usr/local/emhttp/plugins/dynamix.docker.manager/scripts/docker create --name " . escapeshellarg($Name) . " " . escapeshellarg($Repository), $tsOut, $tsRc);
+      // Use and remove only the container created here (by its ID), never another container with this name
+      if ($tsRc === 0 && preg_match('/^[0-9a-f]{64}$/', $tsId)) {
+        // Get Entrypoint and Cmd from docker inspect
+        $containerInfo = $DockerClient->getContainerDetails($tsId);
+        $ts_env  = docker_env_option('ORG_ENTRYPOINT',$containerInfo['Config']['Entrypoint'] ?? []);
+        $ts_env .= docker_env_option('ORG_CMD',$containerInfo['Config']['Cmd'] ?? []);
+        // Insert Entrypoint and Cmd to docker command
+        $cmd = str_replace('-l net.unraid.docker.managed=dockerman', $ts_env . '-l net.unraid.docker.managed=dockerman' , $cmd);
+        // Remove preliminary container
+        exec("/usr/local/emhttp/plugins/dynamix.docker.manager/scripts/docker rm " . escapeshellarg($tsId));
+      }
     }
     execCommand($cmd, $echo);
     connectExtraNetworks($Name, getXmlVal($xml, "ExtraNetworks"), $Network, $echo);
