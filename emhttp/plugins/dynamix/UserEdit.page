@@ -148,7 +148,7 @@ function checkKey(form) {
       }
     }
     // Validate SSH key
-    const keyRegex = /^(ssh-(rsa|dss)|ecdsa-sha2-nistp(256|384|521)|sk-(ecdsa-sha2-nistp256|ssh-ed25519)@openssh\.com|ssh-ed25519) [A-Za-z0-9+/=]+(?: .*)?$/;
+    const keyRegex = /^(ssh-(rsa|dss)|ecdsa-sha2-nistp(256|384|521)|sk-(ecdsa-sha2-nistp256|ssh-ed25519)@openssh\.com|ssh-ed25519|ssh-mldsa44-ed25519) [A-Za-z0-9+/=]+(?: .*)?$/;
     if (!keyRegex.test(keyLine)) {
       const keyType = keyLine.split(' ')[0];
       swal({
