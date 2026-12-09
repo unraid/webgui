@@ -255,10 +255,17 @@ function post_hooks($error='') {
 //
 function download($url, $name, &$error, $write=true) {
   if ($url) {
+    $directory = dirname($name);
+    if (!is_dir($directory) && !@mkdir($directory,0755,true) && !is_dir($directory)) {
+      $error = 'download destination directory is unavailable';
+      return false;
+    }
+    $nameArgument = escapeshellarg((string)$name);
     $plg = basename($url);
     $plg = str_replace('"', '', $plg);
     $tries = (strpos($url, '.cdn') !== false) ? "1" : "3";
-    if ($file = popen("wget --compression=auto --no-cache --progress=dot --retry-connrefused --prefer-family=IPv4 --timeout=10 --tries=$tries --waitretry=$tries -O $name $url 2>&1", 'r')) {
+    $urlArgument = escapeshellarg((string)$url);
+    if ($file = popen("wget --compression=auto --no-cache --progress=dot --retry-connrefused --prefer-family=IPv4 --timeout=10 --tries=$tries --waitretry=$tries -O $nameArgument -- $urlArgument 2>&1", 'r')) {
       if ($write) write("plugin: downloading: $plg ...\r");
       $level = -1;
         while (($line = fgets($file)) !== false) {
@@ -329,6 +336,16 @@ function lock_boot_update($plugin_file) {
   // Retain ownership through FILE execution, registration and post-install hooks.
 }
 
+function plugin_file_applies($file, $method, $version) {
+  $attributes = $file->attributes();
+  $methods = isset($attributes->Method) ? preg_split('/\s+/', trim((string)$attributes->Method)) : ['install'];
+  if (!in_array($method, $methods, true)) return false;
+  $min = (string)$attributes->Min;
+  $max = (string)$attributes->Max;
+  return ($min === '' || version_compare($version, $min, '>='))
+    && ($max === '' || version_compare($version, $max, '<='));
+}
+
 function plugin($method, $plugin_file, &$error) {
   global $logger, $download_only, $check_version, $boot, $nextboot;
   $methods = ['install', 'remove'];
@@ -364,13 +381,13 @@ function plugin($method, $plugin_file, &$error) {
       $error = "unable to create validation temporary file";
       return false;
     }
-    foreach ($xml->FILE as $file) if ($file->URL) {
+    foreach ($xml->FILE as $file) if ($file->URL && plugin_file_applies($file, 'install', $check_version)) {
       if (!$file->SHA256 and !$file->MD5) continue;
       if ( (download($file->URL, $name, $error, false) === false) && (download(filter_url($file->URL), $name, $error, false) === false) ) {
         @unlink($name);
         return false;
       }
-      if (($file->SHA256 && hash_file('sha256',$name) != $file->SHA256) or ($file->MD5 && md5_file($name) != $file->MD5)) {
+      if (($file->SHA256 && hash_file('sha256',$name) != strtolower(trim((string)$file->SHA256))) or ($file->MD5 && md5_file($name) != strtolower(trim((string)$file->MD5)))) {
         $error = "bad hash value";
         @unlink($name);
         return false;
@@ -394,24 +411,9 @@ function plugin($method, $plugin_file, &$error) {
   $current_file = 0;
   foreach ($xml->FILE as $file) {
     $current_file++;
-    // skip if not our $method
-    if (isset($file->attributes()->Method)) {
-      if (!in_array($method, explode(" ", $file->attributes()->Method))) continue;
-    } elseif ($method != 'install') continue;
     $name = $file->attributes()->Name ?: '';
-    // bergware - check Unraid version dependency (if present)
-    $min = $file->attributes()->Min;
-    if ($min && version_compare($check_version,$min,'<')) {
-      if (!$download_only) {
-        write("plugin: skipping: ".basename($name)." - Unraid version too low, requires at least version $min\n");
-      }
-      continue;
-    }
-    $max = $file->attributes()->Max;
-    if ($max && version_compare($check_version,$max,'>')) {
-      if (!$download_only) {
-        write("plugin: skipping: ".basename($name)." - Unraid version too high, requires at most version $max\n");
-      }
+    if (!plugin_file_applies($file, $method, $check_version)) {
+      if (!$download_only) write("plugin: skipping: ".basename($name)." - not applicable to $method on Unraid $check_version\n");
       continue;
     }
     // Name can be missing but only makes sense if Run attribute is present
@@ -438,12 +440,12 @@ function plugin($method, $plugin_file, &$error) {
       if (file_exists($name)) {
         if ($file->SHA256) {
           my_logger("checking: $name - SHA256", $logger);
-          if (hash_file('sha256', $name) != $file->SHA256) {
+          if (hash_file('sha256', $name) != strtolower(trim((string)$file->SHA256))) {
             unlink($name);
           }
         } elseif ($file->MD5) {
           my_logger("checking: $name - MD5", $logger);
-          if (md5_file($name) != $file->MD5) {
+          if (md5_file($name) != strtolower(trim((string)$file->MD5))) {
             unlink($name);
           }
         }
@@ -488,14 +490,14 @@ function plugin($method, $plugin_file, &$error) {
         }
         if ($file->SHA256) {
           my_logger("checking: $name - SHA256", $logger);
-          if (hash_file('sha256', $name) != $file->SHA256) {
+          if (hash_file('sha256', $name) != strtolower(trim((string)$file->SHA256))) {
             $error = "bad file SHA256: $name";
             unlink($name);
             return false;
           }
         } elseif ($file->MD5) {
           my_logger("checking: $name - MD5", $logger);
-          if (md5_file($name) != $file->MD5) {
+          if (md5_file($name) != strtolower(trim((string)$file->MD5))) {
             $error = "bad file MD5: $name";
             unlink($name);
             return false;

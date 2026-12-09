@@ -49,8 +49,10 @@ switch ($_POST['action']) {
 		}
 		exec("mkdir -p /tmp/plugins");
 		@unlink("/tmp/plugins/$plugin");
-		$url = plugin("pluginURL","/boot/config/plugins/$plugin");
-		download_url($url,"/tmp/plugins/$plugin");
+		if (plugin('check', $plugin, true) === false || !is_file("/tmp/plugins/$plugin")) {
+			echo json_encode(["updateAvailable"=>false]);
+			break;
+		}
 		$changes = plugin("changes","/tmp/plugins/$plugin");
 		$alerts = plugin("alert","/tmp/plugins/$plugin");
 		$version = plugin("version","/tmp/plugins/$plugin");
