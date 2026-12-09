@@ -154,7 +154,9 @@ case 'list':
 case 'join':
   if (is_readable($ssl)) extract(parse_ini_file($ssl));
   $token   = parse_ini_file($var)['csrf_token'];
-  $ssid    = escapeSSID(rawurldecode($_POST['ssid']));
+  $selected = rawurldecode($_POST['ssid']);
+  $ssid    = escapeSSID($selected);
+  $section = htmlspecialchars($selected, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
   $drop    = $_POST['task'] == 1;
   $manual  = $_POST['task'] == 3;
   $user    = _var($wifi[$ssid],'USERNAME') && isset($cipher, $key, $iv) ? openssl_decrypt($wifi[$ssid]['USERNAME'], $cipher, $key, 0, $iv) : _var($wifi[$ssid],'USERNAME');
@@ -190,7 +192,7 @@ case 'join':
   echo "<input type=\"hidden\" name=\"#file\" value=\"$cfg\">";
   echo "<input type=\"hidden\" name=\"#include\" value=\"/webGui/include/update.wireless.php\">";
   echo "<input type=\"hidden\" name=\"#command\" value=\"/webGui/scripts/wireless\">";
-  echo "<input type=\"hidden\" name=\"#section\" value=\"$ssid\">";
+  echo "<input type=\"hidden\" name=\"#section\" value=\"$section\">";
   echo "<input type=\"hidden\" name=\"ATTR1\" value=\"$attr1\">";
   echo "<input type=\"hidden\" name=\"ATTR2\" value=\"$attr2\">";
   echo "<input type=\"hidden\" name=\"ATTR3\" value=\"$attr3\">";
@@ -199,7 +201,8 @@ case 'join':
   echo "<table class=\"swal\">";
   echo "<tr><td colspan=\"2\">&nbsp;</td></tr>";
   if ($drop && isset($wifi[$ssid])) {
-    echo "<tr><td colspan=\"2\"><center><input type=\"button\" class=\"form\" value=\""._('Forget this network')."\" onclick=\"manage_wifi(encodeURIComponent('$ssid'),2)\"></center></td></tr>";
+    $encoded = rawurlencode($selected);
+    echo "<tr><td colspan=\"2\"><center><input type=\"button\" class=\"form\" value=\""._('Forget this network')."\" onclick=\"manage_wifi('$encoded',2)\"></center></td></tr>";
     echo "<tr><td colspan=\"2\">&nbsp;</td></tr>";
   }
   if ($manual || $safe) {
