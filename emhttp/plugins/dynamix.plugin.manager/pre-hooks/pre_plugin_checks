@@ -56,11 +56,7 @@ case 'plugin':
         // or a genuine bad hash.
         $free_kb = (int)trim((string)@shell_exec("df -Pk /tmp 2>/dev/null | awk 'NR==2{print \$4}'"));
         $free_mb = $free_kb > 0 ? intdiv($free_kb, 1024) : 0;
-        if (stripos($reason, 'SHA256 value') !== false) {
-          $category = 'metadata';
-          $summary  = 'required payload checksum is missing';
-          $message  = 'The update metadata is missing a required SHA-256 checksum. The plugin publisher must correct it before this update can be installed.';
-        } elseif (stripos($reason, 'hash') !== false) {
+        if (stripos($reason, 'hash') !== false) {
           $category = 'integrity';
           $summary  = 'integrity check failed (bad hash)';
           $message  = 'The update failed its integrity check (bad hash). The download may be incomplete or corrupt. Check for updates again shortly.';
