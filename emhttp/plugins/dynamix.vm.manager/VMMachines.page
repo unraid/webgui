@@ -453,6 +453,9 @@ function loadlist() {
   $.get('/plugins/dynamix.vm.manager/include/VMMachines.php',{show:$.cookie('vmshow')},function(d) {
     clearTimeout(timers.vm);
     var data = d.split(/\0/);
+    // remember the scroll positions, the row swap below can clamp them
+    var list = document.getElementById('kvm_list');
+    var scrollPos = window.scrollY, listPos = list ? list.scrollTop : 0;
     $('#kvm_list').html(data[0]);
     $('head').append('<script>'+data[1]+'<\/script>');
 <?foreach ($vms as $vm) {
@@ -491,6 +494,8 @@ function loadlist() {
         }, 150);
       });
     <?endif;?>
+    if (window.scrollY !== scrollPos) window.scrollTo(0, scrollPos);
+    if (list && list.scrollTop !== listPos) list.scrollTop = listPos;
   });
 }
 
