@@ -175,8 +175,10 @@ class Array2XML {
 	// Load emhttp variables if needed.
 	if (!isset($var)){
 		$var = @parse_ini_file("$docroot/state/var.ini");
-		$disks = @parse_ini_file("$docroot/state/disks.ini", true);
 		extract(parse_plugin_cfg("dynamix",true));
+	}
+	if (!isset($disks)) {
+		$disks = @parse_ini_file("$docroot/state/disks.ini", true);
 	}
 	$ethX = 'eth0';
 	if (!isset($$ethX) && is_file("$docroot/state/network.ini")) {
@@ -1698,8 +1700,28 @@ class Array2XML {
 		return $copypaste;
 	}
 
+	// Resolve an existing destination ancestor before any clone directory or disk is written.
+	function vm_clone_target_is_contained($root, $target) {
+		if (preg_match('~(?:^|/)\.\.(?:/|$)~', $target)) return false;
+		$root = realpath($root);
+		if ($root === false) return false;
+		$ancestor = $target;
+		while (!file_exists($ancestor) && !is_link($ancestor)) {
+			$parent = dirname($ancestor);
+			if ($parent === $ancestor) return false;
+			$ancestor = $parent;
+		}
+		$resolved = realpath($ancestor);
+		return $resolved !== false && ($resolved === $root || str_starts_with($resolved, rtrim($root, '/').'/'));
+	}
+
 	function vm_clone($vm, $clone ,$overwrite,$start,$edit, $free, $waitID, $regenmac) {
 		global $lv,$domain_cfg,$arrDisplayOptions;
+		if (!is_string($clone) || $clone === '' || in_array($clone, ['.', '..'], true) ||
+			preg_match('~[\x00-\x1f\x7f/\\\\]~', $clone)) {
+			write("addLog\0".htmlspecialchars(_("Invalid clone name")));
+			return false;
+		}
 		/*
 			Clone.
 
@@ -1802,8 +1824,23 @@ class Array2XML {
 			}
 
 		if ($storage == "default") $clonedir = $domain_cfg['DOMAINDIR'].$clone; else $clonedir = str_replace('/mnt/user/', "/mnt/$storage/", $domain_cfg['DOMAINDIR']).$clone;
+		$cloneroot = $storage == "default" ? $domain_cfg['DOMAINDIR'] : str_replace('/mnt/user/', "/mnt/$storage/", $domain_cfg['DOMAINDIR']);
+		if (!vm_clone_target_is_contained($cloneroot, $clonedir)) {
+			write("addLog\0".htmlspecialchars(_("Clone directory is outside the VM domain directory")));
+			return false;
+		}
+		foreach ($file_clone as $disk) {
+			if (!vm_clone_target_is_contained($cloneroot, $disk['target'])) {
+			write("addLog\0".htmlspecialchars(_("Clone disk target is outside the VM domain directory")));
+			return false;
+		}
+		}
 		if (!is_dir($clonedir)) {
 			my_mkdir($clonedir,0777,true);
+			if (!is_dir($clonedir)) {
+				write("addLog\0".htmlspecialchars(_("Unable to create clone directory")));
+				return false;
+			}
 		}
 		write("addLog\0".htmlspecialchars(_("Checking for image files")));
 		if ($file_exists && $overwrite != "yes") { write("addLog\0".htmlspecialchars(_("New image file names exist and Overwrite is not allowed")));  return( false); }
@@ -1819,10 +1856,15 @@ class Array2XML {
 			$repsrc = str_replace('/mnt/user/', "/mnt/$sourcerealdisk/", $source);
 			}
 
+			$copyroot = !empty($sourcerealdisk) ? str_replace('/mnt/user/', "/mnt/$sourcerealdisk/", $cloneroot) : $cloneroot;
+			if (!vm_clone_target_is_contained($copyroot, $reptgt)) {
+			write("addLog\0".htmlspecialchars(_("Disk copy target is outside the VM domain directory")));
+			return false;
+		}
 			$refresult = getFilesystemAndReflinkMode($repsrc);
 			$refcmdaction = $refresult['reflink_mode'];
 			$refcmdfs = $refresult['filesystem'];
-			$cmdstr = "cp --reflink=$refcmdaction '$repsrc' '$reptgt'";
+			$cmdstr = "cp --reflink=".escapeshellarg($refcmdaction)." ".escapeshellarg($repsrc)." ".escapeshellarg($reptgt);
 			write("addLog\0".htmlspecialchars(_("Reflink Action")." ".$refcmdaction." "._("for filesystem")." ".$refcmdfs));
 			if ($reflink == true) { $refcmd = $cmdstr; } else {$refcmd = false; }
 			if ($refresult['filesystem'] == "zfs" && $refresult['reflink_mode'] == "skip") {
@@ -1830,7 +1872,7 @@ class Array2XML {
 				$refcmd = false;
 			}
 
-			$cmdstr = "rsync -ahPIXS  --out-format=%f --info=flist0,misc0,stats0,name1,progress2 '$repsrc' '$reptgt'";
+			$cmdstr = "rsync -ahPIXS  --out-format=%f --info=flist0,misc0,stats0,name1,progress2 ".escapeshellarg($repsrc)." ".escapeshellarg($reptgt);
 			$error = execCommand_nchan_clone($cmdstr,$target,$refcmd); #PHPS
 			if (!$error) { write("addLog\0".htmlspecialchars("Image copied failed."));  return( false); }
 		}
@@ -1927,7 +1969,7 @@ class Array2XML {
 				$file = $disk["file"];
 				if ($disk['device'] == "hdc" ) $primarypath = dirname(transpose_user_path($file));
 				$output = array();
-				exec("qemu-img info --backing-chain -U '$file'  | grep image:",$output); #PHPS
+				exec("qemu-img info --backing-chain -U ".escapeshellarg($file)."  | grep image:",$output); #PHPS
 				foreach($output as $key => $line) {
 					$line=str_replace("image: ","",$line);
 					$output[$key] = $line;
@@ -1985,7 +2027,7 @@ class Array2XML {
 				$file = $disk["source"]["@attributes"]["file"];
 				$diskid = $disk["@attributes"]["name"];
 				$output = array();
-				exec("qemu-img info --backing-chain -U '$file'  | grep image:",$output);
+				exec("qemu-img info --backing-chain -U ".escapeshellarg($file)."  | grep image:",$output);
 				foreach($output as $key => $line) {
 					$line=str_replace("image: ","",$line);
 					$output[$key] = $line;
@@ -2033,12 +2075,18 @@ class Array2XML {
 		$snaps = json_decode($snaps_json,true);
 		unset($snaps[$name]);
 		$value = json_encode($snaps,JSON_PRETTY_PRINT);
-		file_put_contents($dbpath."/snapshots.db",$value);
-		return true;
+		return file_put_contents($dbpath."/snapshots.db",$value) !== false;
+	}
+
+	function vm_snapshot_name_valid($name, $method = 'QEMU') {
+		if (!is_string($name) || $name === '' || in_array($name, ['.', '..'], true) ||
+			preg_match('~[\x00-\x1f\x7f/\\\\]~', $name)) return false;
+		return $method !== 'ZFS' || (strlen($name) <= 255 && preg_match('/^[A-Za-z0-9_.: -]+$/D', $name));
 	}
 
 	function vm_snapshot($vm,$snapshotname, $snapshotdescinput, $free = "yes", $method = "QEMU",  $memorysnap = "yes") {
 		global $lv;
+		if ($snapshotname !== "--generate" && !vm_snapshot_name_valid($snapshotname, $method)) return ["error" => "Invalid snapshot name"];
 		$logging = true;
 		#Get State
 		$res = $lv->get_domain_by_name($vm);
@@ -2054,7 +2102,7 @@ class Array2XML {
 		$diskspec = "";
 		$capacity = 0;
 		if ($snapshotname == "--generate") $name= "S".date("YmdHis"); else $name=$snapshotname;
-		if ($snapshotdescinput != "") $snapshotdesc = " --description '$snapshotdescinput'";
+		$snapshotdesc = $snapshotdescinput !== "" ? " --description ".escapeshellarg($snapshotdescinput) : "";
 
 		foreach($disks as $disk)   {
 			$file = $disk["file"];
@@ -2069,11 +2117,11 @@ class Array2XML {
 			$filenew = $dirpath.'/'.$pathinfo["filename"].'.'.$name.'qcow2';
 			switch ($method) {
 			case "QEMU" :
-				$diskspec .= " --diskspec '".$disk["device"]."',snapshot=external,file='".$filenew."'";
+				$diskspec .= " --diskspec ".escapeshellarg(str_replace(",", ",,", $disk["device"]).",snapshot=external,file=".str_replace(",", ",,", $filenew));
 				break;
 			case "ZFS":
 			case "BTRFS":
-				$diskspec .= " --diskspec '".$disk["device"]."',snapshot=manual ";
+				$diskspec .= " --diskspec ".escapeshellarg(str_replace(",", ",,", $disk["device"]).",snapshot=manual");
 			}
 			$capacity = $capacity + $disk["capacity"];
 		}
@@ -2082,8 +2130,8 @@ class Array2XML {
 		$mem = $lv->domain_get_memory_stats($vm);
 		$memory = $mem[6];
 
-		if ($memorysnap == "yes") $memspec = ' --memspec "'.$dirpath.'/memory'.$name.'.mem",snapshot=external'; else $memspec = "";
-		$cmdstr = "virsh snapshot-create-as '$vm' --name '$name' $snapshotdesc  --atomic";
+		if ($memorysnap == "yes") $memspec = " --memspec ".escapeshellarg(str_replace(",", ",,", $dirpath."/memory".$name.".mem").",snapshot=external"); else $memspec = "";
+		$cmdstr = "virsh snapshot-create-as --domain ".escapeshellarg($vm)." --name ".escapeshellarg($name).$snapshotdesc." --atomic";
 
 		if ($state == "running" & $memorysnap == "yes") {
 			$cmdstr .= " --live ".$memspec.$diskspec;
@@ -2100,25 +2148,59 @@ class Array2XML {
 
 		if ($free == "yes" && $dirfree < $capacity) { $arrResponse =  ['error' => _("Insufficent Storage for Snapshot")]; return $arrResponse;}
 
+		// Do not overwrite artifacts from an earlier attempt.
+		$xmlfile = $dirpath."/".$name.".running";
+		$memoryfile = $dirpath."/memory".$name.".mem";
+		$nvramPrefix = "/etc/libvirt/qemu/nvram/".$lv->domain_get_uuid($vm).$name;
+		$attemptFiles = [$xmlfile, $memoryfile, $nvramPrefix."_VARS-pure-efi.fd", $nvramPrefix."_VARS-pure-efi-tpm.fd"];
+		if ($method == "ZFS") {
+			foreach ($attemptFiles as $attemptFile) {
+				if (file_exists($attemptFile) || is_link($attemptFile)) return ['error' => _("Snapshot files already exist")];
+			}
+		}
+		$preparedSnapshot = false;
+		$failZfsSnapshot = function ($message) use ($lv, $vm, $name, $state, &$preparedSnapshot, $attemptFiles) {
+			if ($state == "running") $lv->domain_resume($vm);
+			if ($preparedSnapshot) {
+				exec("virsh snapshot-delete ".escapeshellarg($vm)." ".escapeshellarg($name)." --metadata 2>&1", $cleanupOutput, $cleanupStatus);
+				if ($cleanupStatus !== 0) return ['error' => $message."; "._("Unable to remove snapshot metadata")];
+			}
+			foreach ($attemptFiles as $attemptFile) {
+				if ((file_exists($attemptFile) || is_link($attemptFile)) && !unlink($attemptFile)) {
+					return ['error' => $message."; "._("Unable to remove snapshot files")];
+				}
+			}
+			return ['error' => $message];
+		};
+
 		#Copy nvram
 		if ($logging) qemu_log($vm,"Copy NVRAM");
 		if (!empty($lv->domain_get_ovmf($res))) $nvram = $lv->nvram_create_snapshot($lv->domain_get_uuid($vm),$name);
 
-		$xmlfile = $dirpath."/".$name.".running";
 		if ($logging) qemu_log($vm,"Save XML if state is running current $state");
-		if ($state == "running") exec("virsh dumpxml '$vm' > ".escapeshellarg($xmlfile),$outxml,$rtnxml);
+		if ($state == "running") exec("virsh dumpxml --domain ".escapeshellarg($vm)." > ".escapeshellarg($xmlfile),$outxml,$rtnxml);
 
 		$output= [];
 		if ($logging) qemu_log($vm,"snap method $method");
 		switch ($method) {
 		case "ZFS":
 			# Create ZFS Snapshot
-			if ($state == "running") exec($cmdstr." 2>&1",$output,$return);
-			$zfsdataset = trim(shell_exec("zfs list -H -o name -r $dirpath"));
-			$fssnapcmd = " zfs snapshot $zfsdataset@$name";
+			if ($state == "running") {
+				exec($cmdstr." 2>&1",$output,$return);
+				if ($return !== 0) return $failZfsSnapshot(_("Unable to prepare VM snapshot"));
+				$preparedSnapshot = true;
+			}
+			$datasets = [];
+			exec("zfs list -H -o name ".escapeshellarg($dirpath)." 2>&1", $datasets, $return);
+			$zfsdataset = $return === 0 ? trim($datasets[0] ?? '') : '';
+			$snapshot = $zfsdataset."@".$name;
+			if ($zfsdataset === '' || strlen($snapshot) > 255) {
+				return $failZfsSnapshot(_("Unable to resolve ZFS snapshot dataset"));
+			}
+			$fssnapcmd = "zfs snapshot ".escapeshellarg($snapshot);
 			if ($logging) qemu_log($vm,"zfs snap: $fssnapcmd");
-			shell_exec($fssnapcmd);
-			# if running resume.
+			exec($fssnapcmd." 2>&1", $output, $return);
+			if ($return !== 0) return $failZfsSnapshot(_("Unable to create ZFS snapshot"));
 			if ($state == "running") $lv->domain_resume($vm);
 			break;
 		case "BTRFS":
@@ -2130,7 +2212,7 @@ class Array2XML {
 			exec($cmdstr." 2>&1",$output,$return);
 		}
 
-		if (strpos(" ".$output[0],"error") ) {
+		if (strpos(" ".($output[0] ?? ''),"error") ) {
 			$arrResponse =  ['error' => substr($output[0],6) ];
 			if ($logging) qemu_log($vm,"Error");
 		} else {
@@ -2147,6 +2229,7 @@ class Array2XML {
 	}
 
 		function vm_revert($vm, $snap="--current",$action="no",$actionmeta = 'yes',$dryrun = false) {
+		if (!vm_snapshot_name_valid($snap)) return ["error" => "Invalid snapshot name"];
 		global $lv;
 		$logging = true;
 		$snapslist= getvmsnapshots($vm);
@@ -2244,8 +2327,8 @@ class Array2XML {
 			}
 			if ($oldmethod == "ZFS") {
 			# Rollback ZFS Snapshot
-			$zfsdataset = trim(shell_exec("zfs list -H -o name -r ".transpose_user_path($primarypath)));
-			$fssnapcmd = " zfs destroy $zfsdataset@$name";
+			$zfsdataset = trim(shell_exec("zfs list -H -o name -r ".escapeshellarg(transpose_user_path($primarypath))));
+			$fssnapcmd = "zfs destroy ".escapeshellarg($zfsdataset."@".$name);
 			if (!$dryrun) shell_exec($fssnapcmd); else echo "old $fssnapcmd\n";
 			if ($logging) qemu_log($vm,"old $fssnapcmd");
 			}
@@ -2267,14 +2350,14 @@ class Array2XML {
 		if ($method == "ZFS") {
 			if (!isset($primarypath)) $primarypath = $snapslist[$snap]['primarypath'];
 
-			$zfsdataset = trim(shell_exec("zfs list -H -o name -r ".transpose_user_path($primarypath)));
+			$zfsdataset = trim(shell_exec("zfs list -H -o name -r ".escapeshellarg(transpose_user_path($primarypath))));
 			if ($dryrun) {
 				var_dump(transpose_user_path($primarypath));
 			}
-			$fssnapcmd = " zfs rollback $zfsdataset@$snap";
+			$fssnapcmd = "zfs rollback ".escapeshellarg($zfsdataset."@".$snap);
 			if (!$dryrun) shell_exec($fssnapcmd); else echo "$fssnapcmd\n";
 			if ($logging) qemu_log($vm,"$fssnapcmd");
-			$fssnapcmd = " zfs destroy $zfsdataset@$snap";
+			$fssnapcmd = "zfs destroy ".escapeshellarg($zfsdataset."@".$snap);
 			if (!$dryrun) shell_exec($fssnapcmd); else echo "$fssnapcmd\n";
 			if ($logging) qemu_log($vm,"$fssnapcmd");
 		}
@@ -2330,7 +2413,7 @@ class Array2XML {
 		foreach($disks as $disk)   {
 			$file = $disk["file"];
 			$output = array();
-			exec("qemu-img info --backing-chain -U '$file'  | grep image:",$output);
+			exec("qemu-img info --backing-chain -U ".escapeshellarg($file)."  | grep image:",$output);
 			foreach($output as $key => $line) {
 				$line=str_replace("image: ","",$line);
 				$output[$key] = $line;
@@ -2377,8 +2460,36 @@ class Array2XML {
 	}
 
 	function vm_snapremove($vm, $snap) {
+		if (!vm_snapshot_name_valid($snap)) return ["error" => "Invalid snapshot name"];
 		global $lv;
 		$snapslist= getvmsnapshots($vm);
+		if (($snapslist[$snap]['method'] ?? '') === 'ZFS') {
+			if (!vm_snapshot_name_valid($snap, 'ZFS')) return ['error' => 'Invalid snapshot name'];
+			$primarypath = $snapslist[$snap]['primarypath'] ?? '';
+			if (!is_string($primarypath) || $primarypath === '' || !is_dir($primarypath)) return ['error' => 'Unable to resolve ZFS snapshot directory'];
+			$primarypath = realpath(transpose_user_path($primarypath));
+			if ($primarypath === false) return ['error' => 'Unable to resolve ZFS snapshot directory'];
+			$datasets = [];
+			exec('zfs list -H -o name '.escapeshellarg($primarypath).' 2>&1', $datasets, $status);
+			$dataset = $status === 0 && count($datasets) === 1 ? trim($datasets[0]) : '';
+			if ($dataset === '') return ['error' => 'Unable to resolve ZFS snapshot dataset'];
+			$snapshot = $dataset.'@'.$snap;
+			$snapshots = [];
+			exec('zfs list -H -t snapshot -o name -r '.escapeshellarg($dataset).' 2>&1', $snapshots, $status);
+			if ($status !== 0) return ['error' => 'Unable to list ZFS snapshots'];
+			if (in_array($snapshot, $snapshots, true)) {
+				exec('zfs destroy '.escapeshellarg($snapshot).' 2>&1', $output, $status);
+				if ($status !== 0) return ['error' => 'Unable to remove ZFS snapshot'];
+			}
+			// A retry may find the backend already removed. Retain the database
+			// until every recovery file has been cleaned successfully.
+			$nvramPrefix = '/etc/libvirt/qemu/nvram/'.$lv->domain_get_uuid($vm).$snap;
+			foreach ([$primarypath.'/'.$snap.'.running', $primarypath.'/memory'.$snap.'.mem', $nvramPrefix.'_VARS-pure-efi.fd', $nvramPrefix.'_VARS-pure-efi-tpm.fd'] as $file) {
+				if ((file_exists($file) || is_link($file)) && !unlink($file)) return ['error' => 'Unable to remove snapshot files'];
+			}
+			return delete_snapshots_database($vm, $snap) ? ['success' => true] : ['error' => 'Unable to remove snapshot metadata'];
+		}
+
 		$res = $lv->get_domain_by_name($vm);
 		$dom = $lv->domain_get_info($res);
 
@@ -2386,7 +2497,7 @@ class Array2XML {
 		foreach($disks as $disk)   {
 			$file = $disk["file"];
 			$output = array();
-			exec("qemu-img info --backing-chain -U \"$file\"  | grep image:",$output);
+			exec("qemu-img info --backing-chain -U ".escapeshellarg($file)."  | grep image:",$output);
 			foreach($output as $key => $line) {
 				$line=str_replace("image: ","",$line);
 				$output[$key] = $line;
@@ -2487,7 +2598,7 @@ OPTIONS
 
 		foreach($disks as $disk)   {
 			$path = $disk['file'];
-			$cmdstr = "virsh blockcommit '$vm' --path '$path' --verbose ";
+			$cmdstr = "virsh blockcommit --domain ".escapeshellarg($vm)." --path ".escapeshellarg($path)." --verbose ";
 			if ($pivot == "yes") $cmdstr .= " --pivot ";
 			if ($action == "yes") $cmdstr .= " --delete ";
 			# Process disks and update path.
@@ -2501,7 +2612,7 @@ OPTIONS
 					if ($diskname != $disk['device']) continue;
 					$basepath = $snapdisk["source"]["@attributes"]["file"];
 					}
-				if ($basepath != "") $cmdstr .= " --base '$basepath' ";
+				if ($basepath != "") $cmdstr .= " --base ".escapeshellarg($basepath)." ";
 			}
 			if ($top != "--top" && $top !="")  {
 				#get file name from  snapshot.
@@ -2512,7 +2623,7 @@ OPTIONS
 					if ($diskname != $disk['device']) continue;
 					$toppath = $snapdisk["source"]["@attributes"]["file"];
 					}
-				if ($toppath != "") $cmdstr .= " --top '$toppath' ";
+				if ($toppath != "") $cmdstr .= " --top ".escapeshellarg($toppath)." ";
 			}
 
 			$error = execCommand_nchan($cmdstr,$path);
@@ -2579,7 +2690,7 @@ OPTIONS
 	foreach($disks as $disk)   {
 		$file = $disk["file"];
 		$output = array();
-		exec("qemu-img info --backing-chain -U '$file'  | grep image:",$output);
+		exec("qemu-img info --backing-chain -U ".escapeshellarg($file)."  | grep image:",$output);
 		foreach($output as $key => $line) {
 			$line=str_replace("image: ","",$line);
 			$output[$key] = $line;
@@ -2597,7 +2708,7 @@ OPTIONS
 	foreach($disks as $disk)   {
 	$path = $disk['file'];
 
-	$cmdstr = "virsh blockpull '$vm' --path '$path' --verbose --wait ";
+	$cmdstr = "virsh blockpull --domain ".escapeshellarg($vm)." --path ".escapeshellarg($path)." --verbose --wait ";
 	# Process disks and update path.
 	$snapdisks=($snapslist[$snap]['disks']);
 	if ($base != "--base" && $base != "") {
@@ -2609,10 +2720,13 @@ OPTIONS
 			if ($diskname != $disk['device']) continue;
 			$basepath = $snapdisk["source"]["@attributes"]["file"];
 			}
-		if ($basepath != "") $cmdstr .= " --base '$basepath' ";
+		if ($basepath != "") $cmdstr .= " --base ".escapeshellarg($basepath)." ";
 	}
 
-	if ($action) $cmdstr .= " $action ";
+	if (trim($action) !== "") {
+		if (!in_array($action, ["--async", "--keep-relative", "--wait"], true)) return ["error" => "Invalid block pull option"];
+		$cmdstr .= " ".$action;
+	}
 
 	$error = execCommand_nchan($cmdstr,$path);
 
@@ -2993,11 +3107,50 @@ function get_vm_ip($dom) {
 	return $myIP;
 }
 
+function vm_manager_storage_path($storage="default") {
+	global $domain_cfg, $disks;
+
+	if ($storage === "default") {
+		$path = $domain_cfg['DOMAINDIR'] ?? '';
+	} else {
+		$storage = (string)$storage;
+		if ($storage === '' || $storage === '.' || $storage === '..' || strpbrk($storage, "/\\\0") !== false) return false;
+
+		$storagePools = function_exists('pools_filter') ? pools_filter((array)($disks ?? [])) : [];
+		$isArrayDisk = str_starts_with($storage, 'disk')
+			&& ($disks[$storage]['type'] ?? '') === 'Data'
+			&& !empty($disks[$storage]['device']);
+		if (!$isArrayDisk && !in_array($storage, $storagePools, true)) return false;
+		$path = "/mnt/$storage/";
+	}
+
+	return $path !== '' ? transpose_user_path($path) : false;
+}
+
+function vm_manager_filesystem_type($path) {
+	$process = proc_open(
+		['stat', '-f', '-c', '%T', $path],
+		[
+			0 => ['pipe', 'r'],
+			1 => ['pipe', 'w'],
+			2 => ['file', '/dev/null', 'w'],
+		],
+		$pipes
+	);
+	if (!is_resource($process)) return '';
+
+	fclose($pipes[0]);
+	$fstype = stream_get_contents($pipes[1]);
+	fclose($pipes[1]);
+	$status = proc_close($process);
+
+	return $status === 0 ? trim($fstype) : '';
+}
+
 function check_zfs_name($zfsname, $storage="default") {
-	global $lv,$domain_cfg;
-	if ($storage == "default") $storage = $domain_cfg['DOMAINDIR']; else $storage = "/mnt/$storage/";
-	$storage=transpose_user_path($storage);
-	$fstype = trim(shell_exec(" stat -f -c '%T' $storage"));
+	$storage = vm_manager_storage_path($storage);
+	if ($storage === false) return false;
+	$fstype = vm_manager_filesystem_type($storage);
 	#Check if ZFS.
 	$allowed_chars = "/^[A-Za-z0-9][A-Za-z0-9\-_.: ]*$/";
 	if ($fstype == "zfs" && !preg_match($allowed_chars, $zfsname)) {
@@ -3008,11 +3161,8 @@ function check_zfs_name($zfsname, $storage="default") {
 }
 
 function get_storage_fstype($storage="default") {
-	global $domain_cfg;
-	if ($storage == "default") $storage = $domain_cfg['DOMAINDIR']; else $storage = "/mnt/$storage/";
-	$storage=transpose_user_path($storage);
-	$fstype = trim(shell_exec(" stat -f -c '%T' $storage"));
-	return $fstype;
+	$storage = vm_manager_storage_path($storage);
+	return $storage === false ? false : vm_manager_filesystem_type($storage);
 }
 
 function getFilesystemAndReflinkMode(string $filePath): array {

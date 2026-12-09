@@ -26,6 +26,8 @@ DOCKER_PIDFILE="/var/run/$DOCKERD.pid"
 DOCKER_LOG="/var/log/docker.log"
 DOCKER_ROOT="/var/lib/docker"
 DOCKER_CFG="/boot/config/docker.cfg"
+DOCKER_CPU_ISOLATION="/usr/local/emhttp/plugins/dynamix.docker.manager/scripts/docker-cpu-isolation"
+DOCKER_CPU_ISOLATION_READY=no
 DOCKER_TIMEOUT=$(awk -F'"' '/^DOCKER_TIMEOUT=/{print $2}' $DOCKER_CFG 2>/dev/null)
 
 # network file references
@@ -722,6 +724,10 @@ docker_container_start(){
       CONTAINER=($CONTAINER)
       WAIT=${CONTAINER[1]}
       if container_exist $CONTAINER && ! container_running $CONTAINER && container_paths_exist $CONTAINER; then
+        if [[ $DOCKER_CPU_ISOLATION_READY != yes ]] && ! run "$DOCKER_CPU_ISOLATION" prepare "$CONTAINER"; then
+          log "$CONTAINER: could not apply CPU isolation; not starting container"
+          continue
+        fi
         OUT=$(docker start $CONTAINER 2>&1)
         if  [[ $OUT =~ "Error:" ]]; then
           log "$CONTAINER: $OUT" &
@@ -769,7 +775,18 @@ docker_service_start(){
     # after docket started, continue to accept non-docker IPv6 traffic on br0
     ip6tables -P FORWARD ACCEPT
 #    log "created forward accept rule for IPv6 network"
-    if docker_running; then REPLY="Started"; else REPLY="Failed"; fi
+    if docker_running; then
+      # Reconcile existing containers before Unraid autostart, including
+      # containers restored by Docker's own restart policy.
+      if run "$DOCKER_CPU_ISOLATION" prepare-all; then
+        DOCKER_CPU_ISOLATION_READY=yes
+      else
+        log "Could not apply CPU isolation to all managed containers"
+      fi
+      REPLY="Started"
+    else
+      REPLY="Failed"
+    fi
   fi
   log "$DAEMON...  $REPLY."
 }
