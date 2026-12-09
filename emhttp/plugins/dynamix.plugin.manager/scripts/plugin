@@ -254,6 +254,11 @@ function post_hooks($error='') {
 // Returns TRUE if success else FALSE and fills in error.
 //
 function download($url, $name, &$error, $write=true) {
+  $url = trim((string)$url);
+  // Legacy manifests sometimes wrap the URL itself in matching quotes.
+  if (strlen($url) >= 2 && in_array($url[0], ['"', "'"], true) && substr($url,-1) === $url[0]) {
+    $url = trim(substr($url,1,-1));
+  }
   if ($url) {
     $directory = dirname($name);
     if (!is_dir($directory) && !@mkdir($directory,0755,true) && !is_dir($directory)) {
@@ -304,6 +309,30 @@ function download($url, $name, &$error, $write=true) {
 // If URL contains '.cdn' remove the '.cdn' from the URL.
 // Returns URL without '.cdn' if found.
 //
+function download_manifest($url, $name, &$error) {
+  $directory = dirname($name);
+  if (!is_dir($directory) && !@mkdir($directory,0755,true) && !is_dir($directory)) {
+    $error = 'manifest destination directory is unavailable';
+    return false;
+  }
+  $temporary = tempnam($directory,'plugin-manifest-');
+  if ($temporary === false || dirname($temporary) !== realpath($directory)) {
+    if ($temporary !== false) @unlink($temporary);
+    $error = 'unable to create manifest temporary file';
+    return false;
+  }
+  try {
+    if (!download($url,$temporary,$error)) return false;
+    if (!rename($temporary,$name)) {
+      $error = 'unable to publish plugin manifest';
+      return false;
+    }
+    return true;
+  } finally {
+    @unlink($temporary);
+  }
+}
+
 function filter_url($url) {
   if (strpos($url, '.cdn') !== false) {
     $new_url = str_replace('"', '', $url);
@@ -387,7 +416,7 @@ function plugin($method, $plugin_file, &$error) {
         @unlink($name);
         return false;
       }
-      if (($file->SHA256 && hash_file('sha256',$name) != strtolower(trim((string)$file->SHA256))) or ($file->MD5 && md5_file($name) != strtolower(trim((string)$file->MD5)))) {
+      if (($file->SHA256 && hash_file('sha256',$name) !== strtolower(trim((string)$file->SHA256))) or ($file->MD5 && md5_file($name) !== strtolower(trim((string)$file->MD5)))) {
         $error = "bad hash value";
         @unlink($name);
         return false;
@@ -436,19 +465,11 @@ function plugin($method, $plugin_file, &$error) {
           return false;
         }
       }
-      // If file already exists, check the SHA256/MD5 (if supplied)
-      if (file_exists($name)) {
-        if ($file->SHA256) {
-          my_logger("checking: $name - SHA256", $logger);
-          if (hash_file('sha256', $name) != strtolower(trim((string)$file->SHA256))) {
-            unlink($name);
-          }
-        } elseif ($file->MD5) {
-          my_logger("checking: $name - MD5", $logger);
-          if (md5_file($name) != strtolower(trim((string)$file->MD5))) {
-            unlink($name);
-          }
-        }
+      // Verify every supplied checksum before reusing an existing file.
+      if (file_exists($name) &&
+          (($file->SHA256 && hash_file('sha256',$name) !== strtolower(trim((string)$file->SHA256))) ||
+           ($file->MD5 && md5_file($name) !== strtolower(trim((string)$file->MD5))))) {
+        unlink($name);
       }
       // If file already exists, do not overwrite
       //
@@ -490,14 +511,15 @@ function plugin($method, $plugin_file, &$error) {
         }
         if ($file->SHA256) {
           my_logger("checking: $name - SHA256", $logger);
-          if (hash_file('sha256', $name) != strtolower(trim((string)$file->SHA256))) {
+          if (hash_file('sha256', $name) !== strtolower(trim((string)$file->SHA256))) {
             $error = "bad file SHA256: $name";
             unlink($name);
             return false;
           }
-        } elseif ($file->MD5) {
+        }
+        if ($file->MD5) {
           my_logger("checking: $name - MD5", $logger);
-          if (md5_file($name) != strtolower(trim((string)$file->MD5))) {
+          if (md5_file($name) !== strtolower(trim((string)$file->MD5))) {
             $error = "bad file MD5: $name";
             unlink($name);
             return false;
@@ -718,7 +740,7 @@ if ($method == 'install') {
     pre_hooks();
     $plugin_file = "$tmp/$plugin";
     write("plugin: downloading: $plugin\n");
-    if ( (download($pluginURL, $plugin_file, $error) === false) && (download(filter_url($pluginURL), $plugin_file, $error) === false) ) {
+    if ( (download_manifest($pluginURL, $plugin_file, $error) === false) && (download_manifest(filter_url($pluginURL), $plugin_file, $error) === false) ) {
       write("plugin: $error\n");
       @unlink($plugin_file);
       // run hook scripts for post processing
@@ -865,7 +887,7 @@ if ($method == 'check') {
     done(1);
   }
   $plugin_file = "$tmp/$plugin";
-  if ( (download($installed_pluginURL, $plugin_file, $error) === false) && (download(filter_url($installed_pluginURL), $plugin_file, $error) === false) ) {
+  if ( (download_manifest($installed_pluginURL, $plugin_file, $error) === false) && (download_manifest(filter_url($installed_pluginURL), $plugin_file, $error) === false) ) {
     write("plugin: $error\n");
     @unlink($plugin_file);
     // run hook scripts for post processing

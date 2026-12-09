@@ -48,7 +48,6 @@ switch ($_POST['action']) {
 			break;
 		}
 		exec("mkdir -p /tmp/plugins");
-		@unlink("/tmp/plugins/$plugin");
 		if (plugin('check', $plugin, true) === false || !is_file("/tmp/plugins/$plugin")) {
 			echo json_encode(["updateAvailable"=>false]);
 			break;
