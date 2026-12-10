@@ -127,12 +127,53 @@ function generateTSwebui($url, $serve, $webUI) {
   }
 }
 
-function postToXML($post, $setOwnership=false) {
+// A container managed by a user template keeps the same Docker labels but gets a new
+// Docker ID each time it is recreated (Apply, update). The template UUID is stored in
+// the user template and set as the label net.unraid.docker.uuid, so other tools can
+// follow the container across recreates.
+function isTemplateUUID($uuid) {
+  return is_string($uuid) && preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/', $uuid);
+}
+
+function newTemplateUUID() {
+  $bytes = random_bytes(16);
+  $bytes[6] = chr(ord($bytes[6]) & 0x0f | 0x40); // version 4
+  $bytes[8] = chr(ord($bytes[8]) & 0x3f | 0x80); // RFC 4122 variant
+  return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($bytes), 4));
+}
+
+function getTemplateUUID($file) {
+  if (!$file || !is_file($file)) return '';
+  $xml = @simplexml_load_file($file);
+  $uuid = $xml ? strtolower(trim(xml_decode($xml->UUID ?? ''))) : '';
+  return isTemplateUUID($uuid) ? $uuid : '';
+}
+
+// UUID for the user template being saved. $label is the net.unraid.docker.uuid label of the
+// container being edited or renamed: that container keeps it. Without a label the UUID is kept
+// from $sourceFile (the template being edited or renamed), and is new when there is none or
+// when another user template already carries it (a template copied by hand).
+function templateUUIDFor($sourceFile, $targetFile, $dir, $label='') {
+  $label = is_string($label) ? strtolower(trim($label)) : '';
+  if (isTemplateUUID($label)) return $label;
+  $uuid = getTemplateUUID($sourceFile);
+  if ($uuid) {
+    $own = array_map('strtolower', array_filter([$sourceFile, $targetFile]));
+    foreach (glob("$dir/my-*.xml") ?: [] as $file) {
+      if (in_array(strtolower($file), $own)) continue;
+      if (getTemplateUUID($file) === $uuid) {$uuid = ''; break;}
+    }
+  }
+  return $uuid ?: newTemplateUUID();
+}
+
+function postToXML($post, $setOwnership=false, $uuid='') {
   $dom = new domDocument;
   $dom->appendChild($dom->createElement("Container"));
   $xml = simplexml_import_dom($dom);
   $xml['version']                  = 2;
   $xml->Name                       = xml_encode(preg_replace('/\s+/', '', $post['contName']));
+  if (isTemplateUUID($uuid)) $xml->UUID = $uuid;
   $xml->Repository                 = xml_encode(trim($post['contRepository']));
   $xml->Registry                   = xml_encode(trim($post['contRegistry']));
   if (isset($post['netCONT']) && !empty(trim($post['netCONT']))) {
@@ -220,6 +261,8 @@ function xmlToVar($xml) {
   $xml                                 = is_file($xml) ? simplexml_load_file($xml) : simplexml_load_string($xml);
   $out                                 = [];
   $out['Name']                         = preg_replace('/\s+/', '', xml_decode($xml->Name));
+  $uuid                                = strtolower(trim(xml_decode($xml->UUID ?? '')));
+  $out['UUID']                         = isTemplateUUID($uuid) ? $uuid : '';
   $out['Repository']                   = xml_decode($xml->Repository);
   $out['Registry']                     = xml_decode($xml->Registry);
   $out['Network']                      = xml_decode($xml->Network);
@@ -445,6 +488,7 @@ function xmlToCommand($xml, $create_paths=false) {
   $Variables[]   = escapeshellarg('HOST_CONTAINERNAME='.$xml['Name']);
   // Docker labels for WebUI and Icon
   $Labels[]      = 'net.unraid.docker.managed=dockerman';
+  if (strlen($xml['UUID'])) $Labels[] = 'net.unraid.docker.uuid='.escapeshellarg($xml['UUID']);
   if (strlen($xml['WebUI']))  $Labels[] = 'net.unraid.docker.webui='.escapeshellarg($xml['WebUI']);
   if (strlen($xml['Icon'])) $Labels[] = 'net.unraid.docker.icon='.escapeshellarg($xml['Icon']);
 
