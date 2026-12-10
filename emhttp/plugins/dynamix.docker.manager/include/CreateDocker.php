@@ -126,17 +126,9 @@ HTML;
 }
 
 if (isset($_POST['contName'])) {
-  $postXML = postToXML($_POST, true);
   $dry_run = isset($_POST['dryRun']) && $_POST['dryRun']=='true';
   $existing = _var($_POST,'existingContainer',false);
   $create_paths = $dry_run ? false : true;
-  // Get the command line
-  [$cmd, $Name, $Repository] = xmlToCommand($postXML, $create_paths);
-  readfile("$docroot/plugins/dynamix.docker.manager/log.htm");
-  echo '<link type="text/css" rel="stylesheet" href="'.autov("/plugins/dynamix.docker.manager/sheets/AddContainer.css",true).'">';
-  if (!$dry_run) dockerUIBlockerScript(true);
-  @flush();
-  // Saving the generated configuration file.
   $userTmplDir = $dockerManPaths['templates-user'];
   if (!is_dir($userTmplDir)) mkdir($userTmplDir, 0777, true);
   $sourceTemplate = _var($_POST,'sourceTemplate',false);
@@ -146,8 +138,26 @@ if (isset($_POST['contName'])) {
     $sourceTemplate = "$userTmplDir/$sourceTemplate";
     $sourceUserTemplate = is_file($sourceTemplate);
   }
+  // Same name as xmlToCommand() returns below; the template paths are needed before the command is built
+  $Name = xmlToVar(postToXML($_POST))['Name'];
+  $filename = $oldFilename = '';
   if ($Name) {
     $filename = ($sourceUserTemplate && $existing === $Name) ? $sourceTemplate : $DockerTemplates->getUserTemplatePath($Name);
+  }
+  if ($existing) {
+    $oldFilename = $sourceUserTemplate ? $sourceTemplate : $DockerTemplates->getUserTemplatePath($existing);
+  }
+  // Keep the template UUID of the container being edited or renamed; a new container gets a new one
+  $uuid = $Name ? templateUUIDFor($existing ? $oldFilename : $filename, $filename, $userTmplDir) : '';
+  $postXML = postToXML($_POST, true, $uuid);
+  // Get the command line
+  [$cmd, $Name, $Repository] = xmlToCommand($postXML, $create_paths);
+  readfile("$docroot/plugins/dynamix.docker.manager/log.htm");
+  echo '<link type="text/css" rel="stylesheet" href="'.autov("/plugins/dynamix.docker.manager/sheets/AddContainer.css",true).'">';
+  if (!$dry_run) dockerUIBlockerScript(true);
+  @flush();
+  // Saving the generated configuration file.
+  if ($Name) {
     if (is_file($filename)) {
       $oldXML = simplexml_load_file($filename);
       if ($oldXML->Icon != $_POST['contIcon']) {
@@ -204,7 +214,6 @@ if (isset($_POST['contName'])) {
     // force kill container if still running after 10 seconds
     removeContainer($existing,1);
     // remove old template
-    $oldFilename = $sourceUserTemplate ? $sourceTemplate : $DockerTemplates->getUserTemplatePath($existing);
     if (strtolower($filename) != strtolower($oldFilename)) {
       @unlink($oldFilename);
     }
