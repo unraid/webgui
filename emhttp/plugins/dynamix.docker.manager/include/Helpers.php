@@ -834,20 +834,35 @@ function rebuildNetworkDependents($names, $wait=false, $show=null, $rebuild=null
     if ($show) $show(sprintf(_('Rebuilding containers that use the network of %s: it was recreated, which left them with only loopback (for example apps routed through a VPN container lose their connection)'),$parent));
     foreach ($orphans as $name => $tmpl) {
       $handled[$name] = true;
+      $notes = [];
       if (!$tmpl) {
         $msg = "skipped $name: its network container was recreated or removed, but $name has no Docker template to rebuild it from (for example it was created with docker run or compose); recreate it to restore its network";
       } elseif ($state != 'true') {
         $msg = "did not rebuild $name: its network container $parent is not running (for example it was updated while stopped); start $parent and open the Docker tab to rebuild $name";
       } else {
-        $running = DockerUtil::docker("inspect --format='{{.State.Running}}' ".escapeshellarg($name)) == 'true';
+        // Docker reports a paused container as running (State.Running and State.Paused both true)
+        [$running,$paused,$oldImage] = array_pad(explode(' ',DockerUtil::docker("inspect --format='{{.State.Running}} {{.State.Paused}} {{.Image}}' ".escapeshellarg($name))),3,'');
+        $running = $running == 'true';
+        $paused = $paused == 'true';
+        // the same command as rebuild_container; like every rebuild from a template, it uses the image the template's tag points at now
+        [$cmd,,$repository] = xmlToCommand($tmpl);
         if ($rebuild) {
-          // the same command as rebuild_container
-          [$cmd] = xmlToCommand($tmpl);
           $rebuild($name, $running ? str_replace('/docker create ','/docker run -d ',$cmd) : $cmd);
         } else {
           exec("$script/rebuild_container ".escapeshellarg($name).' '.($running ? 'running' : 'stopped').' >/dev/null 2>&1');
         }
         $rebuilt = DockerUtil::ctMap(escapeshellarg($name),'Id') && !isset(DockerUtil::networkOrphans($parent)[$name]);
+        if ($rebuilt && $paused && DockerUtil::docker("inspect --format='{{.State.Running}}' ".escapeshellarg($name)) == 'true') {
+          // keep a paused container paused; it has to start once to join the new network
+          DockerUtil::docker("pause ".escapeshellarg($name));
+          $notes[] = DockerUtil::ctMap(escapeshellarg($name),'State.Paused') == 'true'
+            ? "$name was paused: it was started on the new network of $parent and paused again"
+            : "$name was paused, but pausing it again after its rebuild failed; it is running now";
+        }
+        $newImage = $rebuilt ? DockerUtil::ctMap(escapeshellarg($name),'Image') : '';
+        if ($newImage && $oldImage && $newImage != $oldImage) {
+          $notes[] = "$name now uses image ".substr(str_replace('sha256:','',$newImage),0,12).", which its tag $repository points at, instead of ".substr(str_replace('sha256:','',$oldImage),0,12)." that it was created from (for example the tag was pulled for another container or by hand); a rebuild always uses the image its tag points at";
+        }
         if ($rebuilt && $running && DockerUtil::docker("inspect --format='{{.State.Running}}' ".escapeshellarg($name)) != 'true') {
           // created with the new network, but docker run could not start it; not "rebuilt ...", so the task window shows it
           $msg = "$name did not start after it was rebuilt for its recreated network container $parent (for example its command or a file it needs is missing); see the log of $name, then start it";
@@ -864,10 +879,12 @@ function rebuildNetworkDependents($names, $wait=false, $show=null, $rebuild=null
           $msg = "could not rebuild $name after its network container $parent was recreated: $name was removed, but creating it again failed (for example a value in its template is not valid); select $name under Add Container > Template > User templates, correct it and Apply";
         }
       }
-      my_logger($msg,'docker');
-      $log[] = $msg;
-      // a successful rebuild already shows its command and result in the window
-      if ($show && strncmp($msg,'rebuilt ',8)) $show($msg);
+      foreach (array_merge([$msg],$notes) as $line) {
+        my_logger($line,'docker');
+        $log[] = $line;
+        // a successful rebuild already shows its command and result in the window
+        if ($show && strncmp($line,'rebuilt ',8)) $show($line);
+      }
     }
   }
   return $log;
