@@ -25,6 +25,8 @@ while :; do
   since=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
   read -r status code start <<<"$(state)"
   [[ -z $status ]] && break
+  # a new run can start, and write, before the checkpoint above: follow it from its start time
+  [[ $start != "$seen" ]] && since=$start
   # same run still going: the log can not be followed (e.g. log driver without read support)
   [[ $status == running && $start == "$seen" ]] && break
   if [[ $status != running && $start == "$seen" ]]; then
