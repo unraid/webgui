@@ -149,10 +149,13 @@ function getTemplateUUID($file) {
   return isTemplateUUID($uuid) ? $uuid : '';
 }
 
-// UUID for the user template being saved: kept from $sourceFile (the template being edited
-// or renamed), new when there is none or when another user template already carries it
-// (a template copied by hand).
-function templateUUIDFor($sourceFile, $targetFile, $dir) {
+// UUID for the user template being saved. $label is the net.unraid.docker.uuid label of the
+// container being edited or renamed: that container keeps it. Without a label the UUID is kept
+// from $sourceFile (the template being edited or renamed), and is new when there is none or
+// when another user template already carries it (a template copied by hand).
+function templateUUIDFor($sourceFile, $targetFile, $dir, $label='') {
+  $label = is_string($label) ? strtolower(trim($label)) : '';
+  if (isTemplateUUID($label)) return $label;
   $uuid = getTemplateUUID($sourceFile);
   if ($uuid) {
     $own = array_map('strtolower', array_filter([$sourceFile, $targetFile]));

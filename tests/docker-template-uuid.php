@@ -46,7 +46,18 @@ try {
   copy($a, $b);
   $c = templateUUIDFor($b, $b, $dir);
   check(isTemplateUUID($c) && $c !== $uuid, 'copied template gets a new UUID');
+  // Apply of the container while the copy is there: it keeps the UUID on its label
+  check(templateUUIDFor($a, $a, $dir, $uuid) === $uuid, 'Apply keeps the label UUID next to a copied template');
+  check(templateUUIDFor($a, $a, $dir, strtoupper($uuid)) === $uuid, 'label UUID read as lower case');
+  // a container whose template was overwritten by a copy keeps its own label UUID
+  $own = newTemplateUUID();
+  check(templateUUIDFor($b, $b, $dir, $own) === $own, 'label UUID kept over the UUID in the template');
+  // an invalid label is ignored: the template rules apply
+  check(templateUUIDFor($a, $a, $dir, "x' -v /:/host '") !== "x' -v /:/host '", 'invalid label ignored');
   unlink($b);
+  // new container (no source template) next to a template of a removed container: new UUID
+  $n = templateUUIDFor('', $a, $dir);
+  check(isTemplateUUID($n) && $n !== $uuid, 'new container does not take the UUID of a retained template');
 
   // old template without the field: no label until saved, then a UUID
   $old = "$dir/my-old.xml";

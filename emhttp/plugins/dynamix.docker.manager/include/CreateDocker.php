@@ -147,8 +147,10 @@ if (isset($_POST['contName'])) {
   if ($existing) {
     $oldFilename = $sourceUserTemplate ? $sourceTemplate : $DockerTemplates->getUserTemplatePath($existing);
   }
-  // Keep the template UUID of the container being edited or renamed; a new container gets a new one
-  $uuid = $Name ? templateUUIDFor($existing ? $oldFilename : $filename, $filename, $userTmplDir) : '';
+  // Keep the UUID of the container being edited or renamed (its label, else its template). A new
+  // container gets a new one, also when a template of a removed container with that name is still there.
+  $label = $existing ? ($DockerClient->getContainerDetails($existing)['Config']['Labels']['net.unraid.docker.uuid'] ?? '') : '';
+  $uuid = $Name ? templateUUIDFor($existing ? $oldFilename : '', $filename, $userTmplDir, $label) : '';
   $postXML = postToXML($_POST, true, $uuid);
   // Get the command line
   [$cmd, $Name, $Repository] = xmlToCommand($postXML, $create_paths);
