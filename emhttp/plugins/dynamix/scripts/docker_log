@@ -1,0 +1,42 @@
+#!/bin/bash
+# docker_log NAME ROWS STOPPED STARTED CLOSE
+# Show the log of container NAME and follow it. When the container stops, the window stays open:
+# the script waits for the container to run again (restart policy or Start) and follows the new
+# run, so a container in a restart loop can still be watched. A key press closes the window.
+# STOPPED (with %s for the exit code), STARTED and CLOSE are the translated messages.
+name=$1 rows=$2 stopped=$3 started=$4 close=$5
+run=/usr/local/emhttp/webGui/scripts/run_cmd
+
+state() {
+  docker inspect -f '{{.State.Status}} {{.State.ExitCode}} {{.State.StartedAt}}' "$name" 2>/dev/null
+}
+
+since=
+while :; do
+  read -r status code seen <<<"$(state)"
+  [[ -z $status ]] && break
+  if [[ -z $since ]]; then
+    $run docker logs -f -n "$rows" "$name"
+  else
+    # drop the colour legend run_cmd prints first: it is already at the top of the window
+    $run docker logs -f --since "$since" "$name" | sed -u '1,2d'
+  fi
+  # the log ends when the run ends: show only newer lines from here on
+  since=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
+  read -r status code start <<<"$(state)"
+  [[ -z $status ]] && break
+  # same run still going: the log can not be followed (e.g. log driver without read support)
+  [[ $status == running && $start == "$seen" ]] && break
+  if [[ $status != running && $start == "$seen" ]]; then
+    printf '\n\e[93m** %s **\e[0m\n\e[92m** %s **\e[0m\n' "${stopped//%s/$code}" "$close"
+    # wait for a new run; a short run can start and end between two checks, so compare start times
+    until [[ $status == running || $start != "$seen" ]]; do
+      # a key press (or a closed terminal) ends the wait; a timeout (status above 128) polls again
+      read -r -s -N 1 -t 1; (($? > 128)) || exit 0
+      read -r status code start <<<"$(state)"
+      [[ -z $status ]] && break 2
+    done
+  fi
+  printf '\n\e[93m** %s **\e[0m\n' "$started"
+done
+read -r -s -N 1 -p $'\n\e[92m** '"$close"$' ** \e[0m'
