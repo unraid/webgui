@@ -33,11 +33,14 @@ $tmpl   = $DockerTemplates->getUserTemplate($argv[1]);
 $xml    = file_get_contents($tmpl);
 
 [$cmd,$name,$repository] = xmlToCommand($tmpl);
+$cmd = tailscaleOriginalCommand($cmd,$tmpl,$repository);
 $old = $DockerClient->getImageID($repository);
 
+// optional second argument "running" or "stopped" keeps the current state, otherwise autostart decides
+$run = ($argv[2] ?? '') ? $argv[2] == 'running' : in_array($name,$start);
+
 removeContainer($name,false,false);
-execCommand(str_replace('/docker create ','/docker run -d ',$cmd),false);
-if (!in_array($name,$start)) stopContainer($name,false,false);
+execCommand($run ? str_replace('/docker create ','/docker run -d ',$cmd) : $cmd,false);
 $DockerClient->flushCaches();
 $new = $DockerClient->getImageID($repository);
 if ($old && $old != $new) removeImage($old,false);

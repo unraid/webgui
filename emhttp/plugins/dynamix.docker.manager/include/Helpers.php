@@ -792,6 +792,133 @@ function setXmlVal(&$xml, $value, $el, $attr=null, $pos=0) {
   $xml = $dom->saveXML();
 }
 
+// Tailscale replaces the entrypoint with its hook, which starts the application from ORG_ENTRYPOINT and ORG_CMD.
+// Apply and update take both from the image (CreateDocker.php, update_container); a rebuild from the template needs them too.
+// Read from the image, so no container with the same name is created while the old one still exists.
+function tailscaleOriginalCommand($cmd, $tmpl, $repository) {
+  if (getXmlVal($tmpl,'TailscaleEnabled') != 'true') return $cmd;
+  $config = json_decode(DockerUtil::docker("image inspect --format='{{json .Config}}' ".escapeshellarg($repository)) ?: 'null',true) ?: [];
+  $env = docker_env_option('ORG_ENTRYPOINT',$config['Entrypoint'] ?? []).docker_env_option('ORG_CMD',$config['Cmd'] ?? []);
+  return str_replace('-l net.unraid.docker.managed=dockerman',$env.'-l net.unraid.docker.managed=dockerman',$cmd);
+}
+
+// One rebuild of network dependents at a time (Apply, update scripts, Docker tab, background wait)
+function networkDependentsLock() {
+  static $lock;
+  if (!$lock) {
+    $lock = fopen('/var/run/dockerman-netdep.lock','ce');
+    flock($lock,LOCK_EX);
+  }
+}
+
+// Rebuild from their user template the containers that use the network of a container that was just recreated.
+// Without this they keep running with only loopback until someone opens the Docker tab.
+// A rebuilt dependent that is itself a network container gets its own dependents rebuilt, once.
+// Returns the messages that were also written to syslog.
+// In a task window $show($line) prints a line and $rebuild($name,$cmd) removes and recreates a container with its output,
+// like the update above it; without them the rebuild runs silently.
+function rebuildNetworkDependents($names, $wait=false, $show=null, $rebuild=null) {
+  global $docroot;
+  $script = "$docroot/plugins/dynamix.docker.manager/scripts";
+  $queue = array_values(array_filter((array)$names));
+  // with $wait, rebuild_dependents already waited for these; a stopped network container met later in the chain gets its own wait
+  $waited = $wait ? array_flip($queue) : [];
+  $parents = $handled = $failed = $log = $depths = [];
+  // number of network containers above a container, by its template and theirs (a loop in the templates ends at the first repeat)
+  $templates = new DockerTemplates();
+  $depth = function($name) use ($templates) {
+    $seen = [];
+    while (strlen($name) && !isset($seen[$name]) && ($tmpl = $templates->getUserTemplate($name))) {
+      $seen[$name] = true;
+      $name = DockerUtil::templateNetworkContainer($tmpl);
+    }
+    return count($seen);
+  };
+  networkDependentsLock();
+  while ($queue) {
+    // upstream first: a network container that is rebuilt for one above it (e.g. vpn <- proxy <- app, with proxy and vpn
+    // both updated) is handled after that one, so its own dependents are rebuilt once, on its newest container
+    foreach ($queue as $name) $depths[$name] ??= $depth($name);
+    usort($queue, fn($a,$b) => $depths[$a] <=> $depths[$b]);
+    $parent = array_shift($queue);
+    if (isset($parents[$parent])) continue;
+    $parents[$parent] = true;
+    $orphans = array_diff_key(DockerUtil::networkOrphans($parent),$handled);
+    if (!$orphans) continue;
+    $state = DockerUtil::docker("inspect --format='{{.State.Running}}' ".escapeshellarg($parent));
+    if ($state == 'false' && !isset($waited[$parent])) {
+      // networkOrphans() also lists the containers without a template for every target; waiting cannot rebuild those
+      if (!array_filter($orphans)) continue;
+      // created but not started yet, e.g. Auto Update starts it after the update: wait for it in the background
+      exec("nohup $script/rebuild_dependents ".escapeshellarg($parent)." >/dev/null 2>&1 &");
+      if ($show) $show(isset($failed[$parent])
+        ? sprintf(_('Containers that use the network of %s are rebuilt once it starts within 5 minutes: it was rebuilt but did not start, and they need it running. If it starts later, open the Docker tab to rebuild them'),$parent)
+        : sprintf(_('Containers that use the network of %s are rebuilt once it starts within 5 minutes: it was created but not started (for example it was stopped before the update), and they need it running. If it starts later, open the Docker tab to rebuild them'),$parent));
+      continue;
+    }
+    if ($show) $show(sprintf(_('Rebuilding containers that use the network of %s: it was recreated, which left them with only loopback (for example apps routed through a VPN container lose their connection)'),$parent));
+    foreach ($orphans as $name => $tmpl) {
+      $handled[$name] = true;
+      $notes = [];
+      if (!$tmpl) {
+        $msg = "skipped $name: its network container was recreated or removed, but $name has no Docker template to rebuild it from (for example it was created with docker run or compose); recreate it to restore its network";
+      } elseif ($state != 'true') {
+        $msg = "did not rebuild $name: its network container $parent is not running (for example it was updated while stopped); start $parent and open the Docker tab to rebuild $name";
+      } else {
+        // Docker reports a paused container as running (State.Running and State.Paused both true)
+        [$running,$paused,$oldImage] = array_pad(explode(' ',DockerUtil::docker("inspect --format='{{.State.Running}} {{.State.Paused}} {{.Image}}' ".escapeshellarg($name))),3,'');
+        $running = $running == 'true';
+        $paused = $paused == 'true';
+        // the same command as rebuild_container; like every rebuild from a template, it uses the image the template's tag points at now
+        [$cmd,,$repository] = xmlToCommand($tmpl);
+        $cmd = tailscaleOriginalCommand($cmd,$tmpl,$repository);
+        // stop it first, like an update does, so it can shut down cleanly; the removal that follows kills it only if it did not stop in time
+        // (a paused container is stopped too; it is paused again below)
+        if ($running) (new DockerClient())->stopContainer($name);
+        if ($rebuild) {
+          $rebuild($name, $running ? str_replace('/docker create ','/docker run -d ',$cmd) : $cmd);
+        } else {
+          exec("$script/rebuild_container ".escapeshellarg($name).' '.($running ? 'running' : 'stopped').' >/dev/null 2>&1');
+        }
+        $rebuilt = DockerUtil::ctMap(escapeshellarg($name),'Id') && !isset(DockerUtil::networkOrphans($parent)[$name]);
+        if ($rebuilt && $paused && DockerUtil::docker("inspect --format='{{.State.Running}}' ".escapeshellarg($name)) == 'true') {
+          // keep a paused container paused; it has to start once to join the new network
+          DockerUtil::docker("pause ".escapeshellarg($name));
+          $notes[] = DockerUtil::ctMap(escapeshellarg($name),'State.Paused') == 'true'
+            ? "$name was paused: it was started on the new network of $parent and paused again"
+            : "$name was paused, but pausing it again after its rebuild failed; it is running now";
+        }
+        $newImage = $rebuilt ? DockerUtil::ctMap(escapeshellarg($name),'Image') : '';
+        if ($newImage && $oldImage && $newImage != $oldImage) {
+          $notes[] = "$name now uses image ".substr(str_replace('sha256:','',$newImage),0,12).", which its tag $repository points at, instead of ".substr(str_replace('sha256:','',$oldImage),0,12)." that it was created from (for example the tag was pulled for another container or by hand); a rebuild always uses the image its tag points at";
+        }
+        if ($rebuilt && $running && DockerUtil::docker("inspect --format='{{.State.Running}}' ".escapeshellarg($name)) != 'true') {
+          // created with the new network, but docker run could not start it; not "rebuilt ...", so the task window shows it
+          $msg = "$name did not start after it was rebuilt for its recreated network container $parent (for example its command or a file it needs is missing); see the log of $name, then start it";
+          // containers that use the network of $name are rebuilt once it starts, like for a stopped network container above
+          $queue[] = $name;
+          $failed[$name] = true;
+        } elseif ($rebuilt) {
+          $msg = "rebuilt $name: its network container $parent was recreated, which had left $name with only loopback";
+          $queue[] = $name;
+        } elseif (DockerUtil::ctMap(escapeshellarg($name),'Id')) {
+          $msg = "could not rebuild $name after its network container $parent was recreated; open the Docker tab or Apply $name to retry";
+        } else {
+          // the rebuild removes the container before it creates it again, so a failed create leaves nothing to retry from the Docker tab
+          $msg = "could not rebuild $name after its network container $parent was recreated: $name was removed, but creating it again failed (for example a value in its template is not valid); select $name under Add Container > Template > User templates, correct it and Apply";
+        }
+      }
+      foreach (array_merge([$msg],$notes) as $line) {
+        my_logger($line,'docker');
+        $log[] = $line;
+        // a successful rebuild already shows its command and result in the window
+        if ($show && strncmp($line,'rebuilt ',8)) $show($line);
+      }
+    }
+  }
+  return $log;
+}
+
 function getAllocations() {
   global $DockerClient;
   $host = DockerUtil::host();
