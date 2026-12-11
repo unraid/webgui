@@ -114,5 +114,5 @@ if (file_exists("/var/run/apcupsd.pid")) {
 if (empty($rows)) $result[] = ['message' => $statusText('No information available')];
 
 header('Content-Type: application/json');
-echo json_encode(['summary' => $status, 'details' => $result]);
+echo json_encode(['summary' => $status, 'details' => $result], JSON_INVALID_UTF8_SUBSTITUTE);
 ?>
