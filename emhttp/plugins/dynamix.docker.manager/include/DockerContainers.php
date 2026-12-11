@@ -54,6 +54,9 @@ $names = array_map('var_split',$autostart);
 function tailscale_stats($name) {
   return DockerUtil::tailscaleStatus($name) ?: '';
 }
+$tooltipLabel = static function($text) {
+  return html_entity_decode(strip_tags(_($text)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+};
 $TS_derp_list      = DockerUtil::tailscaleDerpMap() ?: '';
 $TS_latest_version = DockerUtil::tailscaleLatestVersion() ?: '';
 
@@ -199,28 +202,28 @@ foreach ($containers as $ct) {
         // Construct TSinfo from TSstats
         $TSinfo = [];
         if (!$TSstats["Self"]["Online"]) {
-          $TSinfo[] = _("Online").": ✕\n"._("Please check the logs")."!";
+          $TSinfo[] = $tooltipLabel("Online").": ✕\n".$tooltipLabel("Please check the logs")."!";
         } else {
           $TS_version = explode('-', $TSstats["Version"])[0];
           if (!empty($TS_version)) {
             if (!empty($TS_latest_version)) {
               if (version_compare($TS_version, $TS_latest_version, '<')) {
-                $TSinfo[] = _("Tailscale").": v".$TS_version." → v".$TS_latest_version." "._("available")."!";
+                $TSinfo[] = $tooltipLabel("Tailscale").": v".$TS_version." → v".$TS_latest_version." ".$tooltipLabel("available")."!";
               } else {
-                $TSinfo[] = _("Tailscale").": v".$TS_version;
+                $TSinfo[] = $tooltipLabel("Tailscale").": v".$TS_version;
               }
             } else {
-              $TSinfo[] = _("Tailscale").": v".$TS_version;
+              $TSinfo[] = $tooltipLabel("Tailscale").": v".$TS_version;
             }
           }
-          $TSinfo[] = _("Online").": ✓";
+          $TSinfo[] = $tooltipLabel("Online").": ✓";
           $TS_DNSName = $TSstats["Self"]["DNSName"] ?? '';
           $TS_dot = strpos($TS_DNSName, '.');
           $TS_HostNameActual = $TS_dot === false ? $TS_DNSName : substr($TS_DNSName, 0, $TS_dot);
           if (strcasecmp($TS_HostNameActual, $TShostname) !== 0 && !empty($TS_DNSName)) {
-            $TSinfo[] = _("Hostname").": "._("Real Hostname")." → ".$TS_HostNameActual;
+            $TSinfo[] = $tooltipLabel("Hostname").": ".$tooltipLabel("Real Hostname")." → ".$TS_HostNameActual;
           } else {
-            $TSinfo[] = _("Hostname").": ".$TShostname;
+            $TSinfo[] = $tooltipLabel("Hostname").": ".$TShostname;
           }
           // Map region relay code to cleartext region if TS_derp_list is available
           $TSregion = '';
@@ -232,32 +235,32 @@ foreach ($containers as $ct) {
               }
             }
             if (!empty($TSregion)) {
-              $TSinfo[] = _("DERP Relay").": ".$TSregion;
+              $TSinfo[] = $tooltipLabel("DERP Relay").": ".$TSregion;
             } else {
-              $TSinfo[] = _("DERP Relay").": ".($TSstats["Self"]["Relay"] ?? '');
+              $TSinfo[] = $tooltipLabel("DERP Relay").": ".($TSstats["Self"]["Relay"] ?? '');
             }
           } else {
-            $TSinfo[] = _("DERP Relay").": ".($TSstats["Self"]["Relay"] ?? '');
+            $TSinfo[] = $tooltipLabel("DERP Relay").": ".($TSstats["Self"]["Relay"] ?? '');
           }
           if (!empty($TSstats["Self"]["TailscaleIPs"])) {
-            $TSinfo[] = _("Addresses").": ".implode(', ', $TSstats["Self"]["TailscaleIPs"]);
+            $TSinfo[] = $tooltipLabel("Addresses").": ".implode(', ', $TSstats["Self"]["TailscaleIPs"]);
           }
           if (!empty($TSstats["Self"]["PrimaryRoutes"])) {
-            $TSinfo[] = _("Routes").": ".implode(', ', $TSstats["Self"]["PrimaryRoutes"]);
+            $TSinfo[] = $tooltipLabel("Routes").": ".implode(', ', $TSstats["Self"]["PrimaryRoutes"]);
           }
           if ($TSstats["Self"]["ExitNodeOption"] ?? false) {
-            $TSinfo[] = _("Is Exit Node").": ✓";
+            $TSinfo[] = $tooltipLabel("Is Exit Node").": ✓";
           } else {
             if (!empty($TSstats["ExitNodeStatus"])) {
               $TS_exit_node_status = ($TSstats["ExitNodeStatus"]["Online"] ?? false) ? "✓" : "✕";
               $TS_exit_node_ip = strstr($TSstats["ExitNodeStatus"]["TailscaleIPs"][0] ?? '', '/', true);
-              $TSinfo[] = _("Exit Node").": ".$TS_exit_node_ip." | "._("Status").": ".$TS_exit_node_status;
+              $TSinfo[] = $tooltipLabel("Exit Node").": ".$TS_exit_node_ip." | ".$tooltipLabel("Status").": ".$TS_exit_node_status;
             } else {
-              $TSinfo[] = _("Is Exit Node").": ✕";
+              $TSinfo[] = $tooltipLabel("Is Exit Node").": ✕";
             }
           }
           if (!empty($TSwebGui)) {
-            $TSinfo[] = _("URL").": ".$TSwebGui;
+            $TSinfo[] = $tooltipLabel("URL").": ".$TSwebGui;
           }
           if (!empty($TSstats["Self"]["KeyExpiry"])) {
             $TS_expiry = new DateTime($TSstats["Self"]["KeyExpiry"]);
@@ -265,9 +268,9 @@ foreach ($containers as $ct) {
             $TS_expiry_formatted = $TS_expiry->format('Y-m-d');
             $TS_expiry_diff = $current_Date->diff($TS_expiry);
             if ($TS_expiry_diff->invert) {
-              $TSinfo[] = _("Key Expiry").": ✕ "._("Expired! Renew/Disable key expiry!");
+              $TSinfo[] = $tooltipLabel("Key Expiry").": ✕ ".$tooltipLabel("Expired! Renew/Disable key expiry!");
             } else {
-              $TSinfo[] = _("Key Expiry").": ".$TS_expiry_formatted." (".$TS_expiry_diff->days." days)";
+              $TSinfo[] = $tooltipLabel("Key Expiry").": ".$TS_expiry_formatted." (".$TS_expiry_diff->days." days)";
             }
           }
         }
@@ -276,12 +279,12 @@ foreach ($containers as $ct) {
         $TS_status = "<br/><div class='TS_tooltip' style='cursor:pointer; display: inline-block;' data-tstitle=\"".$TScontent."\"><img src='/plugins/dynamix.docker.manager/images/tailscale.png' style='height: 1.23em;'> Tailscale</div>";
       } else {
         // Display message to refresh page if Tailscale in the container wasn't maybe ready to get the data
-        $TScontent = htmlspecialchars(_("Error gathering Tailscale information from container")."\n"._("Please check the logs and refresh the page"), ENT_QUOTES, 'UTF-8');
+        $TScontent = htmlspecialchars($tooltipLabel("Error gathering Tailscale information from container")."\n".$tooltipLabel("Please check the logs and refresh the page"), ENT_QUOTES, 'UTF-8');
         $TS_status = "<br/><div class='TS_tooltip' style='display: inline-block;' data-tstitle=\"".$TScontent."\"><img src='/plugins/dynamix.docker.manager/images/tailscale.png' style='height: 1.23em;'> Tailscale</div>";
       }
     } else {
       // Display message that container isn't running
-      $TScontent = htmlspecialchars(_("Container not running"), ENT_QUOTES, 'UTF-8');
+      $TScontent = htmlspecialchars($tooltipLabel("Container not running"), ENT_QUOTES, 'UTF-8');
       $TS_status = "<br/><div class='TS_tooltip' style='cursor:pointer;display: inline-block;' data-tstitle=\"".$TScontent."\"><img src='/plugins/dynamix.docker.manager/images/tailscale.png' style='height: 1.23em;'> Tailscale</div>";
     }
   }
