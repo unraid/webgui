@@ -19,3 +19,11 @@ same-value selection, keyboard selection, clean search dismissal, native form
 values, wrapping and external labels, independent instances, disable/reset,
 destroy, and repeated initialization. Each fixture and browser is closed on exit;
 no HTTP server or appliance is needed.
+
+## Docker host access
+
+Run `python3 tests/docker-host-access.py` with Bash 4 or later on `PATH`.
+The test loads the real `rc.docker` network functions and replaces external
+commands with fixtures. It checks bridge shim ownership, driver cycles,
+cleanup failures, and the existing wireless and vhost cleanup paths.
+It does not need root or Docker.
