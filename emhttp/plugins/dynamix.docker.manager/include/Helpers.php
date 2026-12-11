@@ -861,6 +861,9 @@ function rebuildNetworkDependents($names, $wait=false, $show=null, $rebuild=null
         $paused = $paused == 'true';
         // the same command as rebuild_container; like every rebuild from a template, it uses the image the template's tag points at now
         [$cmd,,$repository] = xmlToCommand($tmpl);
+        // stop it first, like an update does, so it can shut down cleanly; the removal that follows kills it only if it did not stop in time
+        // (a paused container is stopped too; it is paused again below)
+        if ($running) (new DockerClient())->stopContainer($name);
         if ($rebuild) {
           $rebuild($name, $running ? str_replace('/docker create ','/docker run -d ',$cmd) : $cmd);
         } else {
