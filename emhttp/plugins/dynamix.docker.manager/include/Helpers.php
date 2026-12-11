@@ -792,6 +792,16 @@ function setXmlVal(&$xml, $value, $el, $attr=null, $pos=0) {
   $xml = $dom->saveXML();
 }
 
+// Tailscale replaces the entrypoint with its hook, which starts the application from ORG_ENTRYPOINT and ORG_CMD.
+// Apply and update take both from the image (CreateDocker.php, update_container); a rebuild from the template needs them too.
+// Read from the image, so no container with the same name is created while the old one still exists.
+function tailscaleOriginalCommand($cmd, $tmpl, $repository) {
+  if (getXmlVal($tmpl,'TailscaleEnabled') != 'true') return $cmd;
+  $config = json_decode(DockerUtil::docker("image inspect --format='{{json .Config}}' ".escapeshellarg($repository)) ?: 'null',true) ?: [];
+  $env = docker_env_option('ORG_ENTRYPOINT',$config['Entrypoint'] ?? []).docker_env_option('ORG_CMD',$config['Cmd'] ?? []);
+  return str_replace('-l net.unraid.docker.managed=dockerman',$env.'-l net.unraid.docker.managed=dockerman',$cmd);
+}
+
 // One rebuild of network dependents at a time (Apply, update scripts, Docker tab, background wait)
 function networkDependentsLock() {
   static $lock;
@@ -861,6 +871,7 @@ function rebuildNetworkDependents($names, $wait=false, $show=null, $rebuild=null
         $paused = $paused == 'true';
         // the same command as rebuild_container; like every rebuild from a template, it uses the image the template's tag points at now
         [$cmd,,$repository] = xmlToCommand($tmpl);
+        $cmd = tailscaleOriginalCommand($cmd,$tmpl,$repository);
         // stop it first, like an update does, so it can shut down cleanly; the removal that follows kills it only if it did not stop in time
         // (a paused container is stopped too; it is paused again below)
         if ($running) (new DockerClient())->stopContainer($name);
