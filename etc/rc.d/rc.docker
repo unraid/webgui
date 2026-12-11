@@ -620,7 +620,7 @@ docker_network_start(){
       # A forced stop or daemon crash may have skipped normal shim cleanup.
       # Release the old driver before Docker reconnects any container.
       if [[ $TYPE == br ]]; then
-        docker_bridge_shim_remove "shim-$NETWORK" || continue
+        docker_bridge_shim_remove "shim-$NETWORK" || return 1
       fi
       docker network rm $NETWORK &>/dev/null
       docker network create -d $ATTACH $SUBNET $GATEWAY $SERVER $RANGE $SUBNET6 $GATEWAY6 -o parent=$VHOST $NETWORK | xargs docker network inspect -f "created network $ATTACH {{.Name}} with subnets: {{range .IPAM.Config}}{{.Subnet}}; {{end}}" 2>/dev/null | log
@@ -878,13 +878,15 @@ case "$1" in
 'start')
   docker_read_options
   docker_service_start
-  docker_network_start
+  docker_network_start || exit $?
   docker_container_start &>/dev/null &
   ;;
 'stop')
   docker_container_stop
   docker_network_stop
+  NETWORK_STATUS=$?
   docker_service_stop
+  [[ $NETWORK_STATUS == 0 ]] || exit "$NETWORK_STATUS"
   ;;
 'force_stop')
   docker_container_stop
@@ -893,11 +895,13 @@ case "$1" in
 'restart')
   docker_container_stop
   docker_network_stop
+  NETWORK_STATUS=$?
   docker_service_stop
+  [[ $NETWORK_STATUS == 0 ]] || exit "$NETWORK_STATUS"
   sleep 1
   docker_read_options
   docker_service_start
-  docker_network_start
+  docker_network_start || exit $?
   docker_container_start &>/dev/null &
   ;;
 'status')

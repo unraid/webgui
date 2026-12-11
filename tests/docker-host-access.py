@@ -62,13 +62,13 @@ link(){ mkdir -p "$SYSTEM/$1"; printf '%s\n' "$2" >"$SYSTEM/$1/ifalias"; }
 '''
 
 
-def exercise(commands):
+def exercise(commands, expected_status=0):
     with tempfile.TemporaryDirectory() as directory:
         result = subprocess.run(
             [BASH, "-c", FUNCTIONS + "\n" + FIXTURE + "\n" + commands, "fixture", directory],
             capture_output=True, text=True, timeout=5,
         )
-        if result.returncode:
+        if result.returncode != expected_status:
             raise AssertionError(result.stdout + result.stderr)
         return result.stdout
 
@@ -175,10 +175,48 @@ link shim-br0 unraid-docker:shim-br0
 FAILURE=delete
 DOCKER_NETWORK_TYPE=1
 docker_network_start
-''')
+''', expected_status=1)
         self.assertIn("failed to remove", out)
         self.assertNotIn("effect ip -4 addr add", out)
         self.assertNotIn("created network shim-br0 for host access", out)
+
+    def test_failed_cleanup_does_not_reconnect_existing_containers(self):
+        out = exercise(r'''
+link shim-br0 unraid-docker:shim-br0
+FAILURE=delete
+DOCKER_NETWORK_TYPE=1
+docker_user_template(){ echo /no-template; }
+docker(){
+  case "$1 $2" in
+    'container ls') echo existing-container ;;
+    'inspect '*) echo 'br0;;192.0.2.20' ;;
+  esac
+  return 0
+}
+netrestore_connect(){ echo "RECONNECT $*"; }
+docker_network_start
+''', expected_status=1)
+        self.assertNotIn("RECONNECT", out)
+        self.assertNotIn("log Network started.", out)
+
+    def test_dispatch_reports_cleanup_failure_and_still_stops_the_daemon(self):
+        dispatch = '\ncase "$1" in\n' + SOURCE.read_text().split('\ncase "$1" in\n', 1)[1]
+        for verb in ("start", "stop", "restart"):
+            with self.subTest(verb=verb):
+                out = exercise(r'''
+docker_read_options(){ :; }
+docker_container_stop(){ echo containers-stopped; }
+docker_network_stop(){ echo cleanup-failed; return 1; }
+docker_service_stop(){ echo daemon-stopped; }
+docker_service_start(){ echo daemon-started; }
+docker_network_start(){ echo cleanup-failed; return 1; }
+docker_container_start(){ echo autostart; }
+''' + f"\nset -- {verb}\n" + dispatch, expected_status=1)
+                self.assertIn("cleanup-failed", out)
+                self.assertNotIn("autostart", out)
+                if verb != "start":
+                    self.assertIn("daemon-stopped", out)
+                    self.assertNotIn("daemon-started", out)
 
     def test_foreign_link_is_unchanged_with_host_access_enabled_or_disabled(self):
         for access in ("yes", ""):
