@@ -270,8 +270,15 @@ function xmlToVar($xml) {
   if (isset($xml->Config)) {
     foreach ($xml->Config as $config) {
       $c = [];
-      $c['Value'] = strlen(xml_decode($config)) ? xml_decode($config) : xml_decode($config['Default']);
+      $isVariable = (string)$config['Type'] === 'Variable';
+      $value = xml_decode($config);
+      $default = xml_decode($config['Default']);
+      if (!strlen($value) && xml_decode($config['Type']) === 'Variable' && str_contains($default, '|')) {
+        $default = explode('|', $default)[0];
+      }
+      $c['Value'] = strlen($value) ? $value : $default;
       foreach ($config->attributes() as $key => $value) {
+        $literal = $isVariable && in_array($key, ['Default', 'Value'], true);
         $value = xml_decode($value);
         if ($key == 'Mode') {
           switch (xml_decode($config['Type'])) {
@@ -283,7 +290,9 @@ function xmlToVar($xml) {
             break;
           }
         }
-        $c[$key] = strip_tags(html_entity_decode($value));
+        $c[$key] = $literal
+          ? $value
+          : strip_tags(html_entity_decode($value));
       }
       $out['Config'][] = $c;
     }
@@ -386,7 +395,9 @@ function xmlToVar($xml) {
 }
 
 function xmlSecurity(&$template) {
-  foreach ($template as &$element) {
+  foreach ($template as $key => &$element) {
+    // Variable values and choices are literal text, encoded by the form.
+    if (($template['Type'] ?? '') === 'Variable' && in_array($key, ['Default', 'Value'], true)) continue;
     if (is_array($element)) {
       xmlSecurity($element);
     } else {
