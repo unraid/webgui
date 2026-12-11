@@ -218,6 +218,36 @@ docker_container_start(){ echo autostart; }
                     self.assertIn("daemon-stopped", out)
                     self.assertNotIn("daemon-started", out)
 
+    def test_stop_and_restart_clean_owned_shims_when_daemon_is_already_down(self):
+        dispatch = '\ncase "$1" in\n' + SOURCE.read_text().split('\ncase "$1" in\n', 1)[1]
+        for verb in ("stop", "restart"):
+            with self.subTest(verb=verb):
+                out = exercise(r'''
+link shim-br0 unraid-docker:shim-br0
+docker_running(){ return 1; }
+docker_read_options(){ :; }
+docker_container_stop(){ :; }
+docker_service_stop(){ echo daemon-stopped; }
+docker_service_start(){ echo daemon-started; }
+docker_network_start(){ echo network-started; }
+docker_container_start(){ :; }
+sleep(){ :; }
+''' + f"\nset -- {verb}\n" + dispatch)
+                self.assertIn("effect ip link delete dev shim-br0", out)
+                self.assertIn("daemon-stopped", out)
+                if verb == "restart":
+                    self.assertIn("network-started", out)
+
+    def test_daemon_down_still_reports_a_real_link_deletion_failure(self):
+        out = exercise(r'''
+link shim-br0 unraid-docker:shim-br0
+docker_running(){ return 1; }
+FAILURE=delete
+docker_network_stop
+''', expected_status=1)
+        self.assertIn("failed to remove", out)
+        self.assertNotIn("forget shim-br0", out)
+
     def test_foreign_link_is_unchanged_with_host_access_enabled_or_disabled(self):
         for access in ("yes", ""):
             with self.subTest(access=access):

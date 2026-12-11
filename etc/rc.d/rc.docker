@@ -714,31 +714,32 @@ docker_network_start(){
 docker_network_stop(){
   local SHIM_PATH CLEANUP_STATUS=0
   log "Stopping network..."
-  if ! docker_running; then return 1; fi
   # Read docker configuration file
   [[ -f $DOCKER_CFG ]] && . $DOCKER_CFG
-  for NIC in $NICS; do
-    [[ ${NIC:0:3} == eth ]] && NIC=$(active $NIC)
-    driver ${NIC//[0-9]/} forced
-    for NETWORK in $(network $ATTACH ${NIC//[^0-9]/}); do
-      IPV4=$(ip -4 -br addr show scope global primary dev $NETWORK | awk '{print $3;exit}')
-      [[ $STOCK =~ ${NETWORK%%[0-9]*} || $DOCKER_USER_NETWORKS != preserve ]] && docker network rm $NETWORK &>/dev/null
-      TYPE=${NETWORK//[0-9.]/}
-      if [[ $TYPE == wlan ]]; then
-        SHIM=shim-$NETWORK
-        if [[ -e $SYSTEM/$SHIM ]]; then
-          del_entry $SHIM
-          run ip -4 addr del $IPV4 dev $SHIM metric 0
+  if docker_running; then
+    for NIC in $NICS; do
+      [[ ${NIC:0:3} == eth ]] && NIC=$(active $NIC)
+      driver ${NIC//[0-9]/} forced
+      for NETWORK in $(network $ATTACH ${NIC//[^0-9]/}); do
+        IPV4=$(ip -4 -br addr show scope global primary dev $NETWORK | awk '{print $3;exit}')
+        [[ $STOCK =~ ${NETWORK%%[0-9]*} || $DOCKER_USER_NETWORKS != preserve ]] && docker network rm $NETWORK &>/dev/null
+        TYPE=${NETWORK//[0-9.]/}
+        if [[ $TYPE == wlan ]]; then
+          SHIM=shim-$NETWORK
+          if [[ -e $SYSTEM/$SHIM ]]; then
+            del_entry $SHIM
+            run ip -4 addr del $IPV4 dev $SHIM metric 0
+          fi
+        elif [[ $TYPE != br ]]; then
+          VHOST=vhost${NETWORK//[^0-9.]/}
+          if [[ -e $SYSTEM/$VHOST ]]; then
+            del_entry $VHOST
+            run ip -4 addr del $IPV4 dev $VHOST metric 0
+          fi
         fi
-      elif [[ $TYPE != br ]]; then
-        VHOST=vhost${NETWORK//[^0-9.]/}
-        if [[ -e $SYSTEM/$VHOST ]]; then
-          del_entry $VHOST
-          run ip -4 addr del $IPV4 dev $VHOST metric 0
-        fi
-      fi
+      done
     done
-  done
+  fi
   # Do not depend on Docker's current network list or the saved driver: either
   # can have changed while a bridge shim still holds its parent interface.
   for SHIM_PATH in "$SYSTEM"/shim-br*; do
