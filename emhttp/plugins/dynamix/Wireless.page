@@ -127,7 +127,11 @@ function render_wifi_section(target,section) {
     list.appendChild(empty);
   } else {
     section.items.forEach(function(entry,index) {
-      if (index > 0) list.appendChild(document.createElement('dt'));
+      if (index > 0) {
+        var spacer = document.createElement('dt');
+        spacer.textContent = '\u00a0';
+        list.appendChild(spacer);
+      }
       var row = document.createElement('dd');
       var content = document.createElement('span');
       content.className = 'inline-flex flex-row items-center gap-2';
