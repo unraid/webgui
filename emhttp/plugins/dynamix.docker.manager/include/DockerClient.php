@@ -1311,12 +1311,13 @@ class DockerUtil {
 		return static::docker("inspect --format='{{.$type}}' $ct");
 	}
 
-	// Network container named in a user template (Network "container:<name>" or --net=container:<name> in Extra Parameters)
+	// Network container named in a user template (Network "container:<name>" or --net=container:<name> in Extra Parameters).
+	// Same precedence as xmlToCommand(): a network in Extra Parameters overrides Network.
 	public static function templateNetworkContainer($tmpl) {
-		$network = getXmlVal($tmpl,'Network');
-		if (preg_match('/^container:(.+)/',$network,$match)) return $match[1];
-		preg_match("/--(?:net|network)(?:=|\s+)(['\"]?)container:([^'\"\s]+)\\1/",getXmlVal($tmpl,'ExtraParams'),$match);
-		return $match[2] ?? '';
+		$extra = getXmlVal($tmpl,'ExtraParams');
+		if (preg_match("/--(?:net|network)(?:=|\s+)(['\"]?)container:([^'\"\s]+)\\1/",$extra,$match)) return $match[2];
+		if (hasNetworkParam($extra)) return '';
+		return preg_match('/^container:(.+)/',getXmlVal($tmpl,'Network'),$match) ? $match[1] : '';
 	}
 
 	// Containers that use the network of a container which no longer exists.
