@@ -126,7 +126,7 @@ case 'list':
       if (isset($wifi[$network]['GROUP'])) {
         if ($network == $alive || $wifi[$network]['GROUP'] == 'active') {
           $echo['active']['items'][] = [
-            'network' => $network,
+            'network' => (string)$network,
             'task' => 1,
             'color' => $color,
             'title' => $title,
@@ -135,7 +135,7 @@ case 'list':
           ];
         } else {
           $echo['saved']['items'][] = [
-            'network' => $network,
+            'network' => (string)$network,
             'task' => 1,
             'color' => 'blue',
             'title' => $title
@@ -143,7 +143,7 @@ case 'list':
         }
       } else {
         $echo['other']['items'][] = [
-          'network' => $network,
+          'network' => (string)$network,
           'task' => 0,
           'color' => 'grey',
           'title' => $title
