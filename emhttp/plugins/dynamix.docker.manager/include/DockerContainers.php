@@ -54,6 +54,9 @@ $names = array_map('var_split',$autostart);
 function tailscale_stats($name) {
   return DockerUtil::tailscaleStatus($name) ?: '';
 }
+$tooltipLabel = static function($text) {
+  return html_entity_decode(strip_tags(_($text)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+};
 $TS_derp_list      = DockerUtil::tailscaleDerpMap() ?: '';
 $TS_latest_version = DockerUtil::tailscaleLatestVersion() ?: '';
 
@@ -197,31 +200,33 @@ foreach ($containers as $ct) {
       $TSstats = tailscale_stats($name);
       if (!empty($TSstats)) {
         // Construct TSinfo from TSstats
-        $TSinfo = '';
+        $TSinfo = [];
         if (!$TSstats["Self"]["Online"]) {
-          $TSinfo .= "<div class='ui-tailscale-row'><span class='ui-tailscale-label'>"._("Online").":</span><span class='ui-tailscale-value'>&#10060;<br/>"._("Please check the logs")."!</span></div>";
+          $TSinfo[] = $tooltipLabel("Online").": ✕\n".$tooltipLabel("Please check the logs")."!";
         } else {
           $TS_version = explode('-', $TSstats["Version"])[0];
           if (!empty($TS_version)) {
             if (!empty($TS_latest_version)) {
               if (version_compare($TS_version, $TS_latest_version, '<')) {
-                $TSinfo .= "<div class='ui-tailscale-row'><span class='ui-tailscale-label'>"._("Tailscale").":</span><span class='ui-tailscale-value'>v".$TS_version." &#10132; v".$TS_latest_version." "._("available")."!</span></div>";
+                $TSinfo[] = $tooltipLabel("Tailscale").": v".$TS_version." → v".$TS_latest_version." ".$tooltipLabel("available")."!";
               } else {
-                $TSinfo .= "<div class='ui-tailscale-row'><span class='ui-tailscale-label'>"._("Tailscale").":</span><span class='ui-tailscale-value'>v".$TS_version."</span></div>";
+                $TSinfo[] = $tooltipLabel("Tailscale").": v".$TS_version;
               }
             } else {
-              $TSinfo .= "<div class='ui-tailscale-row'><span class='ui-tailscale-label'>".("Tailscale").":</span><span class='ui-tailscale-value'>v".$TS_version."</span></div>";
+              $TSinfo[] = $tooltipLabel("Tailscale").": v".$TS_version;
             }
           }
-          $TSinfo .= "<div class='ui-tailscale-row'><span class='ui-tailscale-label'>"._("Online").":</span><span class='ui-tailscale-value'>&#9989;</span></div>";
-          $TS_DNSName = $TSstats["Self"]["DNSName"];
-          $TS_HostNameActual = substr($TS_DNSName, 0, strpos($TS_DNSName, '.'));
+          $TSinfo[] = $tooltipLabel("Online").": ✓";
+          $TS_DNSName = $TSstats["Self"]["DNSName"] ?? '';
+          $TS_dot = strpos($TS_DNSName, '.');
+          $TS_HostNameActual = $TS_dot === false ? $TS_DNSName : substr($TS_DNSName, 0, $TS_dot);
           if (strcasecmp($TS_HostNameActual, $TShostname) !== 0 && !empty($TS_DNSName)) {
-            $TSinfo .= "<div class='ui-tailscale-row'><span class='ui-tailscale-label'>"._("Hostname").":</span><span class='ui-tailscale-value'>"._("Real Hostname")." &#10132; ".$TS_HostNameActual."</span></div>";
+            $TSinfo[] = $tooltipLabel("Hostname").": ".$tooltipLabel("Real Hostname")." → ".$TS_HostNameActual;
           } else {
-            $TSinfo .= "<div class='ui-tailscale-row'><span class='ui-tailscale-label'>"._("Hostname").":</span><span class='ui-tailscale-value'>".$TShostname."</span></div>";
+            $TSinfo[] = $tooltipLabel("Hostname").": ".$TShostname;
           }
           // Map region relay code to cleartext region if TS_derp_list is available
+          $TSregion = '';
           if (!empty($TS_derp_list)) {
             foreach ($TS_derp_list['Regions'] as $region) {
               if ($region['RegionCode'] === $TSstats["Self"]["Relay"]) {
@@ -230,31 +235,32 @@ foreach ($containers as $ct) {
               }
             }
             if (!empty($TSregion)) {
-              $TSinfo .= "<div class='ui-tailscale-row'><span class='ui-tailscale-label'>"._("DERP Relay").":</span><span class='ui-tailscale-value'>".$TSregion."</span></div>";
+              $TSinfo[] = $tooltipLabel("DERP Relay").": ".$TSregion;
             } else {
-              $TSinfo .= "<div class='ui-tailscale-row'><span class='ui-tailscale-label'>"._("DERP Relay").":</span><span class='ui-tailscale-value'>".$TSstats["Self"]["Relay"]."</span></div>";
+              $TSinfo[] = $tooltipLabel("DERP Relay").": ".($TSstats["Self"]["Relay"] ?? '');
             }
           } else {
-            $TSinfo .= "<div class='ui-tailscale-row'><span class='ui-tailscale-label'>"._("DERP Relay").":</span><span class='ui-tailscale-value'>".$TSstats["Self"]["Relay"]."</span></div>";
+            $TSinfo[] = $tooltipLabel("DERP Relay").": ".($TSstats["Self"]["Relay"] ?? '');
           }
           if (!empty($TSstats["Self"]["TailscaleIPs"])) {
-            $TSinfo .= "<div class='ui-tailscale-row'><span class='ui-tailscale-label'>"._("Addresses").":</span><span class='ui-tailscale-value'>".implode("<br/>", $TSstats["Self"]["TailscaleIPs"])."</span></div>";
+            $TSinfo[] = $tooltipLabel("Addresses").": ".implode(', ', $TSstats["Self"]["TailscaleIPs"]);
           }
           if (!empty($TSstats["Self"]["PrimaryRoutes"])) {
-            $TSinfo .= "<div class='ui-tailscale-row'><span class='ui-tailscale-label'>"._("Routes").":</span><span class='ui-tailscale-value'>".implode("<br/>", $TSstats["Self"]["PrimaryRoutes"])."</span></div>";
+            $TSinfo[] = $tooltipLabel("Routes").": ".implode(', ', $TSstats["Self"]["PrimaryRoutes"]);
           }
-          if ($TSstats["Self"]["ExitNodeOption"]) {
-            $TSinfo .= "<div class='ui-tailscale-row'><span class='ui-tailscale-label'>"._("Is Exit Node").":</span><span class='ui-tailscale-value'>&#9989;</span></div>";
+          if ($TSstats["Self"]["ExitNodeOption"] ?? false) {
+            $TSinfo[] = $tooltipLabel("Is Exit Node").": ✓";
           } else {
             if (!empty($TSstats["ExitNodeStatus"])) {
-              $TS_exit_node_status = ($TSstats["ExitNodeStatus"]["Online"]) ? "&#9989;" : "&#10060;";
-              $TSinfo .= "<div class='ui-tailscale-row'><span class='ui-tailscale-label'>"._("Exit Node").":</span><span class='ui-tailscale-value'>".strstr($TSstats["ExitNodeStatus"]["TailscaleIPs"][0], '/', true)." | Status: ".$TS_exit_node_status ."</span></div>";
+              $TS_exit_node_status = ($TSstats["ExitNodeStatus"]["Online"] ?? false) ? "✓" : "✕";
+              $TS_exit_node_ip = strstr($TSstats["ExitNodeStatus"]["TailscaleIPs"][0] ?? '', '/', true);
+              $TSinfo[] = $tooltipLabel("Exit Node").": ".$TS_exit_node_ip." | ".$tooltipLabel("Status").": ".$TS_exit_node_status;
             } else {
-              $TSinfo .= "<div class='ui-tailscale-row'><span class='ui-tailscale-label'>"._("Is Exit Node").":</span><span class='ui-tailscale-value'>&#10060;</span></div>";
+              $TSinfo[] = $tooltipLabel("Is Exit Node").": ✕";
             }
           }
           if (!empty($TSwebGui)) {
-            $TSinfo .= "<div class='ui-tailscale-row'><span class='ui-tailscale-label'>"._("URL").":</span><span class='ui-tailscale-value'>".$TSwebGui."</span></div>";
+            $TSinfo[] = $tooltipLabel("URL").": ".$TSwebGui;
           }
           if (!empty($TSstats["Self"]["KeyExpiry"])) {
             $TS_expiry = new DateTime($TSstats["Self"]["KeyExpiry"]);
@@ -262,21 +268,24 @@ foreach ($containers as $ct) {
             $TS_expiry_formatted = $TS_expiry->format('Y-m-d');
             $TS_expiry_diff = $current_Date->diff($TS_expiry);
             if ($TS_expiry_diff->invert) {
-              $TSinfo .= "<div class='ui-tailscale-row'><span class='ui-tailscale-label'>"._("Key Expiry").":</span><span class='ui-tailscale-value'>&#10060; "._("Expired! Renew/Disable key expiry!")."</span></div>";
+              $TSinfo[] = $tooltipLabel("Key Expiry").": ✕ ".$tooltipLabel("Expired! Renew/Disable key expiry!");
             } else {
-              $TSinfo .= "<div class='ui-tailscale-row'><span class='ui-tailscale-label'>"._("Key Expiry").":</span><span class='ui-tailscale-value'>".$TS_expiry_formatted." (".$TS_expiry_diff->days." days)</span></div>";
+              $TSinfo[] = $tooltipLabel("Key Expiry").": ".$TS_expiry_formatted." (".$TS_expiry_diff->days." days)";
             }
           }
         }
-        // Display TSinfo if data was fetched correctly
-        $TS_status = "<br/><div class='TS_tooltip' style='cursor:pointer; display: inline-block;' data-tstitle='".htmlspecialchars($TSinfo)."'><img src='/plugins/dynamix.docker.manager/images/tailscale.png' style='height: 1.23em;'> Tailscale</div>";
+        // Display plain text status so tooltip content cannot be interpreted as markup.
+        $TScontent = htmlspecialchars(implode("\n",$TSinfo), ENT_QUOTES, 'UTF-8');
+        $TS_status = "<br/><div class='TS_tooltip' style='cursor:pointer; display: inline-block;' data-tstitle=\"".$TScontent."\"><img src='/plugins/dynamix.docker.manager/images/tailscale.png' style='height: 1.23em;'> Tailscale</div>";
       } else {
         // Display message to refresh page if Tailscale in the container wasn't maybe ready to get the data
-        $TS_status = "<br/><div class='TS_tooltip' style='display: inline-block;' data-tstitle='"._("Error gathering Tailscale information from container").".<br/>"._("Please check the logs and refresh the page")."'><img src='/plugins/dynamix.docker.manager/images/tailscale.png' style='height: 1.23em;'> Tailscale</div>";
+        $TScontent = htmlspecialchars($tooltipLabel("Error gathering Tailscale information from container")."\n".$tooltipLabel("Please check the logs and refresh the page"), ENT_QUOTES, 'UTF-8');
+        $TS_status = "<br/><div class='TS_tooltip' style='display: inline-block;' data-tstitle=\"".$TScontent."\"><img src='/plugins/dynamix.docker.manager/images/tailscale.png' style='height: 1.23em;'> Tailscale</div>";
       }
     } else {
       // Display message that container isn't running
-      $TS_status = "<br/><div class='TS_tooltip' style='cursor:pointer;display: inline-block;' data-tstitle='"._("Container not running")."'><img src='/plugins/dynamix.docker.manager/images/tailscale.png' style='height: 1.23em;'> Tailscale</div>";
+      $TScontent = htmlspecialchars($tooltipLabel("Container not running"), ENT_QUOTES, 'UTF-8');
+      $TS_status = "<br/><div class='TS_tooltip' style='cursor:pointer;display: inline-block;' data-tstitle=\"".$TScontent."\"><img src='/plugins/dynamix.docker.manager/images/tailscale.png' style='height: 1.23em;'> Tailscale</div>";
     }
   }
   echo "<div class='advanced'><i class='fa fa-info-circle fa-fw'></i> ".compress(_($version),12,0)."</div></td>";
