@@ -482,6 +482,27 @@ class DockerTemplates {
 
 class DockerUpdate{
 	public $verbose = false;
+	// Registry hosts (with the port when the address names one other than 443) that could not be resolved, refused
+	// the connection or timed out during this run. Later images on the same host are not tried again, so an
+	// unreachable registry costs one timeout per run, not one per image.
+	private static $unreachable = [];
+
+	private static function urlHost($url) {
+		$parts = parse_url((string)$url) ?: [];
+		// Registry requests are HTTPS only, so registry.example and registry.example:443 are the same endpoint.
+		$port = ($parts['port'] ?? 443) !== 443 ? ':'.$parts['port'] : '';
+		return strtolower($parts['host'] ?? '').$port;
+	}
+
+	// curl follows redirects, so the host that failed can be a redirect target. The checks before each request only
+	// know the address they are about to ask, so note that one too: otherwise every later image on a registry that
+	// redirects to a dead host would wait for the same timeout again.
+	private static function noteUnreachable($ch, $requestedURL) {
+		if (in_array(curl_errno($ch), [CURLE_COULDNT_RESOLVE_HOST, CURLE_COULDNT_CONNECT, CURLE_OPERATION_TIMEDOUT], true)) {
+			self::$unreachable[self::urlHost(curl_getinfo($ch, CURLINFO_EFFECTIVE_URL))] = true;
+			self::$unreachable[self::urlHost($requestedURL)] = true;
+		}
+	}
 
 	private function debug($m) {
 		if ($this->verbose) echo $m."\n";
@@ -567,9 +588,11 @@ class DockerUpdate{
 		// A redirect after authentication can require the destination's own credentials.
 		for ($attempt=0; $attempt<5; $attempt++) {
 			$registryAuth = $sourceAuth;
+			if (isset(self::$unreachable[self::urlHost($manifestURL)])) return null;
 			$ch = $getRegistryHandle($manifestURL, 'HEAD');
 			$reply = curl_exec($ch);
 			if (curl_errno($ch) !== 0) {
+				self::noteUnreachable($ch, $manifestURL);
 				//$this->debug('Error: curl error getting manifest: '.curl_error($ch));
 				return null;
 			}
@@ -583,6 +606,9 @@ class DockerUpdate{
 				$registryAuth = $DockerClient->getRegistryAuth($image, $authority);
 			}
 			$manifestURL = $resolvedManifestURL;
+			// The digest request below goes to this address, and its redirects can differ from the unauthenticated
+			// request's: if an earlier image's digest request failed there, do not wait for the same timeout again.
+			if (isset(self::$unreachable[self::urlHost($manifestURL)])) return null;
 			// curl includes intermediate headers; only the final response owns the auth challenge.
 			$responses = preg_split('/\r?\n\r?\n/', trim($reply));
 			$reply = end($responses);
@@ -607,10 +633,14 @@ class DockerUpdate{
 				 */
 				$tokenAuth = $registryAuth;
 				for ($tokenAttempt=0; $tokenAttempt<5; $tokenAttempt++) {
+					if (isset(self::$unreachable[self::urlHost($url)])) return null;
 					$ch = $getRegistryHandle($url);
 					if (!empty($tokenAuth['password'])) curl_setopt($ch, CURLOPT_USERPWD, $tokenAuth['username'].':'.$tokenAuth['password']);
 					$reply = curl_exec($ch);
-					if (curl_errno($ch) !== 0) return null;
+					if (curl_errno($ch) !== 0) {
+						self::noteUnreachable($ch, $url);
+						return null;
+					}
 					$reply_json = json_decode($reply, true);
 					$nextTokenURL = curl_getinfo($ch, CURLINFO_EFFECTIVE_URL);
 					$tokenDestination = parse_url($nextTokenURL);
@@ -635,6 +665,7 @@ class DockerUpdate{
 			curl_setopt($digest_ch, CURLOPT_HTTPHEADER, $header);
 			$reply = curl_exec($digest_ch);
 			if (curl_errno($digest_ch) !== 0) {
+				self::noteUnreachable($digest_ch, $manifestURL);
 				//$this->debug('Error: curl error getting manifest: '.curl_error($digest_ch));
 				return null;
 			}
