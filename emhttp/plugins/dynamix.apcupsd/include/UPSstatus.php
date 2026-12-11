@@ -41,8 +41,8 @@ $orange  = 'orange-text';
 $status  = array_fill(0,7,['text' => '-', 'class' => '']);
 $result  = [];
 $rows    = [];
-$level   = (float)($_POST['level'] ?? 10);
-$runtime = (float)($_POST['runtime'] ?? 5);
+$level   = (float)(($_POST['level'] ?? null) ?: 10);
+$runtime = (float)(($_POST['runtime'] ?? null) ?: 5);
 
 if (file_exists("/var/run/apcupsd.pid")) {
   exec("/sbin/apcaccess 2>/dev/null", $rows);
