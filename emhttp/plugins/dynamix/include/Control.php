@@ -143,10 +143,10 @@ case 'jobs':
     $target = $data['target'] ?? '';
     $jobs[] = [
       'id' => $job++,
-      'label' => _('Job'),
+      'label' => html_entity_decode(strip_tags(_('Job')), ENT_QUOTES | ENT_HTML5, 'UTF-8'),
       'task' => $task,
       'source' => $source[0],
-      'more' => count($source) > 1 ? sprintf(_('and %s more'),count($source)-1) : '',
+      'more' => count($source) > 1 ? sprintf(html_entity_decode(strip_tags(_('and %s more')), ENT_QUOTES | ENT_HTML5, 'UTF-8'),count($source)-1) : '',
       'target' => $target
     ];
   }
