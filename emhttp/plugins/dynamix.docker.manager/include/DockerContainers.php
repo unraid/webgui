@@ -85,15 +85,15 @@ foreach ($containers as $ct) {
   $updateStatus = substr($ct['NetworkMode'], -4) == ':???' ? 2 : ($info['updated'] == 'true' ? 0 : ($info['updated'] == 'false' ? 1 : 3));
   $template = $info['template']??'';
   $shell = $info['shell']??'';
-  $webGui = html_entity_decode($info['url']??'');
+  $webGui = $info['url']??'';
   $TShostname = isset($ct['TSHostname']) ? $ct['TSHostname'] : '';
-  $TSwebGui = html_entity_decode($info['TSurl']??'');
+  $TSwebGui = $info['TSurl']??'';
   $support = html_entity_decode($info['Support']??'');
   $project = html_entity_decode($info['Project']??'');
   $registry = html_entity_decode($info['registry']??'');
   $donateLink = html_entity_decode($info['DonateLink']??'');
   $readme = html_entity_decode($info['ReadMe']??'');
-  $menu = sprintf("onclick=\"addDockerContainerContext('%s','%s','%s',%s,%s,%s,%s,'%s','%s','%s','%s','%s','%s','%s', '%s','%s')\"", addslashes($name), addslashes($ct['ImageId']), addslashes($template), $running, $paused, $updateStatus, $is_autostart, addslashes($webGui), addslashes($TSwebGui), $shell, $id, addslashes($support), addslashes($project),addslashes($registry),addslashes($donateLink),addslashes($readme));
+  $menu = sprintf("onclick=\"addDockerContainerContext('%s','%s','%s',%s,%s,%s,%s,%s,%s,'%s','%s','%s','%s','%s', '%s','%s')\"", addslashes($name), addslashes($ct['ImageId']), addslashes($template), $running, $paused, $updateStatus, $is_autostart, htmlspecialchars(json_encode((string)$webGui, JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'), htmlspecialchars(json_encode((string)$TSwebGui, JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'), $shell, $id, addslashes($support), addslashes($project),addslashes($registry),addslashes($donateLink),addslashes($readme));
   $docker[] = "docker.push({name:'$name',id:'$id',state:$running,pause:$paused,update:$updateStatus});";
   $shape = $running ? ($paused ? 'pause' : 'play') : 'square';
   $status = $running ? ($paused ? 'paused' : 'started') : 'stopped';
@@ -275,16 +275,16 @@ foreach ($containers as $ct) {
           }
         }
         // Display plain text status so tooltip content cannot be interpreted as markup.
-        $TScontent = htmlspecialchars(implode("\n",$TSinfo), ENT_QUOTES, 'UTF-8');
+        $TScontent = htmlspecialchars(implode("\n",$TSinfo), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $TS_status = "<br/><div class='TS_tooltip' style='cursor:pointer; display: inline-block;' data-tstitle=\"".$TScontent."\"><img src='/plugins/dynamix.docker.manager/images/tailscale.png' style='height: 1.23em;'> Tailscale</div>";
       } else {
         // Display message to refresh page if Tailscale in the container wasn't maybe ready to get the data
-        $TScontent = htmlspecialchars($tooltipLabel("Error gathering Tailscale information from container")."\n".$tooltipLabel("Please check the logs and refresh the page"), ENT_QUOTES, 'UTF-8');
+        $TScontent = htmlspecialchars($tooltipLabel("Error gathering Tailscale information from container")."\n".$tooltipLabel("Please check the logs and refresh the page"), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $TS_status = "<br/><div class='TS_tooltip' style='display: inline-block;' data-tstitle=\"".$TScontent."\"><img src='/plugins/dynamix.docker.manager/images/tailscale.png' style='height: 1.23em;'> Tailscale</div>";
       }
     } else {
       // Display message that container isn't running
-      $TScontent = htmlspecialchars($tooltipLabel("Container not running"), ENT_QUOTES, 'UTF-8');
+      $TScontent = htmlspecialchars($tooltipLabel("Container not running"), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
       $TS_status = "<br/><div class='TS_tooltip' style='cursor:pointer;display: inline-block;' data-tstitle=\"".$TScontent."\"><img src='/plugins/dynamix.docker.manager/images/tailscale.png' style='height: 1.23em;'> Tailscale</div>";
     }
   }
