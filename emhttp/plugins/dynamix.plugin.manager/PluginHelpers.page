@@ -66,7 +66,7 @@ function ca_pluginUpdateHTML(plugin,pluginFilename,result,options) {
 	install.textContent = result.linkMessage || '';
 	container.appendChild(install);
 
-	if (options.element && !options.noDismiss) {
+	if ((options.element || options.dontShow) && !options.noDismiss) {
 		var dismiss = document.createElement('span');
 		dismiss.className = 'ca_PluginUpdateDismiss';
 		var close = document.createElement('i');
