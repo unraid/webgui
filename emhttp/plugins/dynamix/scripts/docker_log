@@ -6,27 +6,45 @@
 # STOPPED (with %s for the exit code), STARTED and CLOSE are the translated messages.
 name=$1 rows=$2 stopped=$3 started=$4 close=$5
 run=/usr/local/emhttp/webGui/scripts/run_cmd
+# the window, while $( ) below collects only the timestamp of the last line shown
+exec 4>&1
 
 state() {
   docker inspect -f '{{.State.Status}} {{.State.ExitCode}} {{.State.StartedAt}}' "$name" 2>/dev/null
 }
 
-since=
+# Docker's timestamp of each line (docker logs -t) is taken off before it is shown. When the log is attached
+# again, lines up to the newest one shown before are skipped (the attach starts --since that time), and the
+# newest timestamp shown goes to fd 3: each line is shown once, also from a run that started between the
+# state check and the log attach, or right after a run ended. Within one attach nothing is skipped, because
+# stdout and stderr lines need not come in timestamp order.
+# The first two lines are the colour legend of run_cmd, kept only the first time.
+# shellcheck disable=SC2016 # an awk program, not shell
+filter='
+NR <= skip {next}
+{
+  lead = ""; line = $0
+  if (match(line, /^\033\[[0-9;]*m/)) {lead = substr(line, 1, RLENGTH); line = substr(line, RLENGTH + 1)}
+  if (match(line, /^[0-9]+-[0-9]+-[0-9]+T[0-9:.]+(Z|[+-][0-9:]+) /)) {
+    ts = substr(line, 1, RLENGTH - 1)
+    if (last != "" && ts <= last) next
+    if (ts > newest) newest = ts
+    line = substr(line, RLENGTH + 1)
+  }
+  print lead line; fflush()
+}
+END {if (newest != "") print newest > "/dev/fd/3"}'
+
+last='' skip=0
 while :; do
   read -r status code seen <<<"$(state)"
   [[ -z $status ]] && break
-  if [[ -z $since ]]; then
-    $run docker logs -f -n "$rows" "$name"
-  else
-    # drop the colour legend run_cmd prints first: it is already at the top of the window
-    $run docker logs -f --since "$since" "$name" | sed -u '1,2d'
-  fi
-  # the log ends when the run ends: show only newer lines from here on
-  since=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
+  if [[ -z $last ]]; then from=(-n "$rows"); else from=(--since "$last"); fi
+  next=$($run docker logs -f -t "${from[@]}" "$name" 2>&1 | awk -v last="$last" -v skip="$skip" "$filter" 3>&1 >&4)
+  [[ -n $next ]] && last=$next
+  skip=2
   read -r status code start <<<"$(state)"
   [[ -z $status ]] && break
-  # a new run can start, and write, before the checkpoint above: follow it from its start time
-  [[ $start != "$seen" ]] && since=$start
   # same run still going: the log can not be followed (e.g. log driver without read support)
   [[ $status == running && $start == "$seen" ]] && break
   if [[ $status != running && $start == "$seen" ]]; then
