@@ -709,6 +709,7 @@ docker_network_start(){
 #    log "created forward accept rule for IPv6 network"
 #  fi
   log "Network started."
+  return 0
 }
 
 docker_network_stop(){

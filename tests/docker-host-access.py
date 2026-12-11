@@ -74,6 +74,14 @@ def exercise(commands, expected_status=0):
 
 
 class DockerHostAccess(unittest.TestCase):
+    def test_successful_start_does_not_inherit_the_logger_exit_status(self):
+        out = exercise(r'''
+# rc.runlog's log() returns 1 when stdout is not a terminal.
+log(){ echo "log $*"; return 1; }
+docker_network_start
+''')
+        self.assertIn("log Network started.", out)
+
     def test_stop_removes_owned_links_even_without_docker_network_records(self):
         out = exercise(r'''
 link shim-br0 unraid-docker:shim-br0
