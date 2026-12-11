@@ -19,6 +19,11 @@
 $docroot ??= ($_SERVER['DOCUMENT_ROOT'] ?: '/usr/local/emhttp');
 require_once "$docroot/plugins/dynamix.docker.manager/include/DockerClient.php";
 
+// what xmlToCommand() reads, set up like rebuild_container and update_container do
+$var    = @parse_ini_file('/var/local/emhttp/var.ini');
+$custom = DockerUtil::custom();
+$subnet = DockerUtil::network($custom);
+
 $names = array_slice($argv,1);
 foreach ($names as $name) {
   for ($n = 0; $n < 60 && DockerUtil::ctMap(escapeshellarg($name),'State.Running') == 'false'; $n++) sleep(5);
