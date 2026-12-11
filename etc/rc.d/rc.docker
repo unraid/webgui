@@ -617,6 +617,11 @@ docker_network_start(){
       fi
       # delete and recreate unconditionally
       log "Processing... $NETWORK"
+      # A forced stop or daemon crash may have skipped normal shim cleanup.
+      # Release the old driver before Docker reconnects any container.
+      if [[ $TYPE == br ]]; then
+        docker_bridge_shim_remove "shim-$NETWORK" || continue
+      fi
       docker network rm $NETWORK &>/dev/null
       docker network create -d $ATTACH $SUBNET $GATEWAY $SERVER $RANGE $SUBNET6 $GATEWAY6 -o parent=$VHOST $NETWORK | xargs docker network inspect -f "created network $ATTACH {{.Name}} with subnets: {{range .IPAM.Config}}{{.Subnet}}; {{end}}" 2>/dev/null | log
       for CANDIDATE in ${SUBNET//--subnet=/ }; do

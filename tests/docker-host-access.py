@@ -155,6 +155,31 @@ docker_network_start
 ''')
         self.assertIn("forget shim-br0", out)
 
+    def test_start_replaces_an_owned_shim_left_by_a_forced_stop(self):
+        out = exercise(r'''
+link shim-br0 unraid-docker:shim-br0
+DOCKER_NETWORK_TYPE=1
+docker_network_start
+''')
+        effects = [line for line in out.splitlines() if line.startswith("effect ")]
+        self.assertEqual(effects[:4], [
+            "effect ip link delete dev shim-br0",
+            "effect ip link add link br0 name shim-br0 type ipvlan mode l2 bridge",
+            "effect ip link set dev shim-br0 alias unraid-docker:shim-br0",
+            "effect ip link set shim-br0 up",
+        ])
+
+    def test_start_does_not_configure_host_access_when_stale_shim_deletion_fails(self):
+        out = exercise(r'''
+link shim-br0 unraid-docker:shim-br0
+FAILURE=delete
+DOCKER_NETWORK_TYPE=1
+docker_network_start
+''')
+        self.assertIn("failed to remove", out)
+        self.assertNotIn("effect ip -4 addr add", out)
+        self.assertNotIn("created network shim-br0 for host access", out)
+
     def test_foreign_link_is_unchanged_with_host_access_enabled_or_disabled(self):
         for access in ("yes", ""):
             with self.subTest(access=access):
