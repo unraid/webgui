@@ -5,6 +5,13 @@
 
 case "$1" in
 'start')
+  # a schedule outlives its device (pool removed or renamed, disk formatted again): say so in the syslog,
+  # the cron line sends all output to /dev/null; a block device as target is passed through as before
+  fs=$(stat -f -c %T -- "$2" 2>/dev/null)
+  if [[ ! -b $2 && $fs != btrfs ]]; then
+    logger -t btrfs_balance "balance of $2 not started: not a mounted btrfs file system (${fs:-not found})"
+    exit 1
+  fi
   options=$3
   [[ -z "${options// }" ]] && options="--full-balance"
   exec /sbin/btrfs balance start $options $2 &>/dev/null &
