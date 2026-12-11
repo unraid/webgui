@@ -1,0 +1,180 @@
+"""Exercise the real rc.docker network functions without Docker or root."""
+
+import pathlib
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+SOURCE = pathlib.Path(__file__).resolve().parents[1] / "etc/rc.d/rc.docker"
+# Load function definitions only. Do not run the service's setup or dispatch.
+FUNCTIONS = "\n".join(re.findall(r"^[a-z_]+\(\)\{\n.*?^\}", SOURCE.read_text(), re.M | re.S))
+BASH = shutil.which("bash")
+
+FIXTURE = r'''
+SYSTEM=$1/net CONF6=$1/conf6 DOCKER_CFG=$1/no-config
+NICS=br0 ACTIVE='br0 ' STOCK='bond br eth wlan' PORT=br0
+DOCKER_ALLOW_ACCESS=yes DOCKER_NETWORK_TYPE='' DOCKER_CUSTOM_NETWORKS=''
+DOCKER_USER_NETWORKS=preserve NETWORK_NAMES=br0 FAILURE=''
+mkdir -p "$SYSTEM/br0" "$CONF6/shim-br0"
+touch "$CONF6/shim-br0/disable_ipv6"
+log(){ echo "log $*"; }
+modprobe(){ :; }
+docker_running(){ return 0; }
+ls(){ echo br0; }
+grep(){
+  if [[ $1 == -P ]]; then shift; command grep -E "$@"; else command grep "$@"; fi
+}
+network(){ echo "$NETWORK_NAMES"; }
+docker(){ [[ $1 == network && $2 == create ]] && echo br0; return 0; }
+xargs(){ cat >/dev/null; }
+add_entry(){ echo "remember $*"; }
+del_entry(){ echo "forget $*"; }
+ip(){
+  case "$*" in
+    '-4 -br addr show '*) echo 'br0 UP 192.0.2.10/24' ;;
+    '-4 route show dev '*) echo '192.0.2.0/24 scope link' ;;
+    '-4 route show to default '*) echo 'default via 192.0.2.1 dev br0' ;;
+  esac
+}
+run(){
+  echo "effect $*"
+  case "$*" in
+    'ip link add '*)
+      [[ $FAILURE != add ]] || return 1
+      mkdir -p "$SYSTEM/shim-br0"
+      touch "$SYSTEM/shim-br0/ifalias"
+      ;;
+    'ip link set dev shim-br0 alias '*)
+      [[ $FAILURE != alias ]] || return 1
+      printf '%s\n' "${@: -1}" >"$SYSTEM/shim-br0/ifalias"
+      ;;
+    'ip link delete dev '*)
+      [[ $FAILURE != delete ]] || return 1
+      rm -r "$SYSTEM/${@: -1}"
+      ;;
+  esac
+  return 0
+}
+link(){ mkdir -p "$SYSTEM/$1"; printf '%s\n' "$2" >"$SYSTEM/$1/ifalias"; }
+'''
+
+
+def exercise(commands):
+    with tempfile.TemporaryDirectory() as directory:
+        result = subprocess.run(
+            [BASH, "-c", FUNCTIONS + "\n" + FIXTURE + "\n" + commands, "fixture", directory],
+            capture_output=True, text=True, timeout=5,
+        )
+        if result.returncode:
+            raise AssertionError(result.stdout + result.stderr)
+        return result.stdout
+
+
+class DockerHostAccess(unittest.TestCase):
+    def test_stop_removes_owned_links_even_without_docker_network_records(self):
+        out = exercise(r'''
+link shim-br0 unraid-docker:shim-br0
+link shim-br0.42 unraid-docker:shim-br0.42
+link shim-br0.43 operator-managed
+link shim-br0.44 ''
+link shim-br0.45 unraid-docker:shim-br0
+link shim-wlan0 unraid-docker:shim-wlan0
+NETWORK_NAMES=''
+docker_network_stop
+for name in shim-br0 shim-br0.42; do
+  [[ ! -e $SYSTEM/$name ]] || { echo "stale owned link $name"; exit 1; }
+done
+for name in shim-br0.43 shim-br0.44 shim-br0.45 shim-wlan0; do
+  [[ -e $SYSTEM/$name ]] || { echo "removed foreign link $name"; exit 1; }
+done
+''')
+        self.assertIn("forget shim-br0.42", out)
+        self.assertNotIn("forget shim-br0.43", out)
+
+    def test_failed_deletion_keeps_cleanup_state_and_reports_failure(self):
+        out = exercise(r'''
+link shim-br0 unraid-docker:shim-br0
+FAILURE=delete
+docker_network_stop
+status=$?
+[[ $status != 0 && -e $SYSTEM/shim-br0 ]] || exit 1
+''')
+        self.assertNotIn("forget shim-br0", out)
+        self.assertNotIn("log Network stopped.", out)
+        self.assertIn("failed to remove", out)
+
+    def test_new_link_is_marked_before_it_is_brought_up(self):
+        out = exercise("docker_network_start")
+        effects = [line for line in out.splitlines() if line.startswith("effect ")]
+        self.assertEqual(effects[:3], [
+            "effect ip link add link br0 name shim-br0 type macvlan mode bridge",
+            "effect ip link set dev shim-br0 alias unraid-docker:shim-br0",
+            "effect ip link set shim-br0 up",
+        ])
+
+    def test_both_driver_cycles_recreate_the_shim_and_remove_it_on_stop(self):
+        for drivers in (("", "1"), ("1", "")):
+            with self.subTest(drivers=drivers):
+                commands = "\n".join(
+                    f"DOCKER_NETWORK_TYPE='{driver}'\n" + r'''
+docker_network_start
+[[ -e $SYSTEM/shim-br0 ]] || exit 1
+docker_network_stop
+[[ ! -e $SYSTEM/shim-br0 ]] || { echo 'stale shim after stop'; exit 1; }
+'''
+                    for driver in drivers
+                )
+                out = exercise(commands)
+                self.assertIn("type macvlan mode bridge", out)
+                self.assertIn("type ipvlan mode l2 bridge", out)
+
+    def test_stop_keeps_wireless_and_vhost_address_cleanup(self):
+        for network, link_name in (("wlan0", "shim-wlan0"), ("eth0", "vhost0")):
+            with self.subTest(network=network):
+                out = exercise(f"NETWORK_NAMES={network}\nlink {link_name} ''\n" + r'''
+docker_network_stop
+''')
+                self.assertIn(f"effect ip -4 addr del 192.0.2.10/24 dev {link_name} metric 0", out)
+                self.assertIn(f"forget {link_name}", out)
+                self.assertNotIn("ip link delete", out)
+
+    def test_stop_without_a_shim_has_no_link_effects(self):
+        out = exercise("docker_network_stop")
+        self.assertNotIn("effect ", out)
+        self.assertIn("log Network stopped.", out)
+
+    def test_disabling_host_access_removes_the_owned_link(self):
+        out = exercise(r'''
+link shim-br0 unraid-docker:shim-br0
+DOCKER_ALLOW_ACCESS=''
+docker_network_start
+[[ ! -e $SYSTEM/shim-br0 ]] || { echo 'stale disabled shim'; exit 1; }
+''')
+        self.assertIn("forget shim-br0", out)
+
+    def test_foreign_link_is_unchanged_with_host_access_enabled_or_disabled(self):
+        for access in ("yes", ""):
+            with self.subTest(access=access):
+                out = exercise(f"DOCKER_ALLOW_ACCESS='{access}'\n" + r'''
+link shim-br0 operator-managed
+docker_network_start
+[[ $(<"$SYSTEM/shim-br0/ifalias") == operator-managed ]] || exit 1
+''')
+                self.assertNotIn("effect ", out)
+                self.assertNotIn("forget shim-br0", out)
+                self.assertNotIn("remember shim-br0", out)
+
+    def test_failed_creation_or_marking_does_not_configure_host_access(self):
+        for failure in ("add", "alias"):
+            with self.subTest(failure=failure):
+                out = exercise(f"FAILURE={failure}\ndocker_network_start")
+                self.assertNotIn("effect ip link set shim-br0 up", out)
+                self.assertNotIn("effect ip -4 addr add", out)
+                self.assertNotIn("remember shim-br0", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

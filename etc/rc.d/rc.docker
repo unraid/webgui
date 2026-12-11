@@ -212,6 +212,20 @@ network(){
   docker network ls --filter driver="$1" --format='{{.Name}}' 2>/dev/null | grep -P "^[a-z]+$2(\$|\.)" | tr '\n' ' '
 }
 
+# Remove only bridge shims created by this script. Deleting the link also
+# removes its addresses and routes, and releases the parent for a driver change.
+docker_bridge_shim_remove(){
+  local SHIM=$1
+  [[ -r $SYSTEM/$SHIM/ifalias && $(<"$SYSTEM/$SHIM/ifalias") == "unraid-docker:$SHIM" ]] || return 0
+  if run ip link delete dev "$SHIM"; then
+    del_entry "$SHIM"
+  else
+    log "failed to remove Docker bridge shim $SHIM"
+    return 1
+  fi
+  return 0
+}
+
 configured_gateway(){
   local NETWORK=$1
   local KEY=$2
@@ -620,11 +634,20 @@ docker_network_start(){
       # hack to let containers talk to host
       if [[ $TYPE == br ]]; then
         SHIM=shim-$NETWORK
+        if [[ -e $SYSTEM/$SHIM && $(<"$SYSTEM/$SHIM/ifalias") != "unraid-docker:$SHIM" ]]; then
+          [[ $DOCKER_ALLOW_ACCESS == yes ]] && log "cannot enable host access: $SHIM is not owned by Docker"
+          continue
+        fi
         if [[ $DOCKER_ALLOW_ACCESS == yes && -n $IPV4 ]]; then
           # create shim interface
           if [[ ! -e $SYSTEM/$SHIM ]]; then
-            run ip link add link $NETWORK name $SHIM type $ATTACH mode $MODE
-            run ip link set $SHIM up
+            run ip link add link "$NETWORK" name "$SHIM" type "$ATTACH" mode $MODE || continue
+            if ! run ip link set dev "$SHIM" alias "unraid-docker:$SHIM"; then
+              log "failed to mark Docker bridge shim $SHIM"
+              run ip link delete dev "$SHIM"
+              continue
+            fi
+            run ip link set $SHIM up || continue
           fi
           # disable IPv6 on shim interface
           echo 1 >$CONF6/$SHIM/disable_ipv6
@@ -639,9 +662,7 @@ docker_network_start(){
           fi
           log "created network $SHIM for host access"
         elif [[ -e $SYSTEM/$SHIM ]]; then
-          # remove shim interface assignment
-          del_entry $SHIM
-          run ip -4 addr del $IPV4 dev $SHIM metric 0
+          docker_bridge_shim_remove "$SHIM"
         fi
       else
         if [[ $TYPE == wlan ]]; then
@@ -686,6 +707,7 @@ docker_network_start(){
 }
 
 docker_network_stop(){
+  local SHIM_PATH CLEANUP_STATUS=0
   log "Stopping network..."
   if ! docker_running; then return 1; fi
   # Read docker configuration file
@@ -697,13 +719,13 @@ docker_network_stop(){
       IPV4=$(ip -4 -br addr show scope global primary dev $NETWORK | awk '{print $3;exit}')
       [[ $STOCK =~ ${NETWORK%%[0-9]*} || $DOCKER_USER_NETWORKS != preserve ]] && docker network rm $NETWORK &>/dev/null
       TYPE=${NETWORK//[0-9.]/}
-      if [[ $TYPE == br || $TYPE == wlan ]]; then
+      if [[ $TYPE == wlan ]]; then
         SHIM=shim-$NETWORK
         if [[ -e $SYSTEM/$SHIM ]]; then
           del_entry $SHIM
           run ip -4 addr del $IPV4 dev $SHIM metric 0
         fi
-      else
+      elif [[ $TYPE != br ]]; then
         VHOST=vhost${NETWORK//[^0-9.]/}
         if [[ -e $SYSTEM/$VHOST ]]; then
           del_entry $VHOST
@@ -712,7 +734,13 @@ docker_network_stop(){
       fi
     done
   done
-  log "Network stopped."
+  # Do not depend on Docker's current network list or the saved driver: either
+  # can have changed while a bridge shim still holds its parent interface.
+  for SHIM_PATH in "$SYSTEM"/shim-br*; do
+    docker_bridge_shim_remove "${SHIM_PATH##*/}" || CLEANUP_STATUS=1
+  done
+  [[ $CLEANUP_STATUS == 0 ]] && log "Network stopped."
+  return "$CLEANUP_STATUS"
 }
 
 docker_container_start(){
