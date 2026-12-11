@@ -48,11 +48,11 @@ run(){
       touch "$SYSTEM/shim-br0/ifalias"
       ;;
     'ip link set dev shim-br0 alias '*)
-      [[ $FAILURE != alias ]] || return 1
+      [[ $FAILURE != alias && $FAILURE != alias-delete ]] || return 1
       printf '%s\n' "${@: -1}" >"$SYSTEM/shim-br0/ifalias"
       ;;
     'ip link delete dev '*)
-      [[ $FAILURE != delete ]] || return 1
+      [[ $FAILURE != delete && $FAILURE != alias-delete ]] || return 1
       rm -r "$SYSTEM/${@: -1}"
       ;;
   esac
@@ -275,6 +275,31 @@ docker_network_start
                 self.assertNotIn("effect ip link set shim-br0 up", out)
                 self.assertNotIn("effect ip -4 addr add", out)
                 self.assertNotIn("remember shim-br0", out)
+
+    def test_failed_marking_and_rollback_reports_the_remaining_link(self):
+        out = exercise(r'''
+FAILURE=alias-delete
+docker_network_start
+status=$?
+[[ -e $SYSTEM/shim-br0 && ! -s $SYSTEM/shim-br0/ifalias ]] || exit 2
+exit "$status"
+''', expected_status=1)
+        self.assertIn("failed to remove unmarked Docker bridge shim shim-br0", out)
+        self.assertNotIn("effect ip link set shim-br0 up", out)
+        self.assertNotIn("effect ip -4 addr add", out)
+        self.assertNotIn("log Network started.", out)
+
+    def test_failed_rollback_prevents_container_autostart(self):
+        dispatch = '\ncase "$1" in\n' + SOURCE.read_text().split('\ncase "$1" in\n', 1)[1]
+        out = exercise(r'''
+FAILURE=alias-delete
+docker_read_options(){ :; }
+docker_service_start(){ :; }
+docker_container_start(){ echo autostart; }
+set -- start
+''' + dispatch, expected_status=1)
+        self.assertIn("failed to remove unmarked Docker bridge shim shim-br0", out)
+        self.assertNotIn("autostart", out)
 
 
 if __name__ == "__main__":

@@ -649,7 +649,10 @@ docker_network_start(){
             run ip link add link "$NETWORK" name "$SHIM" type "$ATTACH" mode $MODE || continue
             if ! run ip link set dev "$SHIM" alias "unraid-docker:$SHIM"; then
               log "failed to mark Docker bridge shim $SHIM"
-              run ip link delete dev "$SHIM"
+              if ! run ip link delete dev "$SHIM"; then
+                log "failed to remove unmarked Docker bridge shim $SHIM"
+                return 1
+              fi
               continue
             fi
             run ip link set $SHIM up || continue
