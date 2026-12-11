@@ -813,9 +813,24 @@ function rebuildNetworkDependents($names, $wait=false, $show=null, $rebuild=null
   $queue = array_values(array_filter((array)$names));
   // with $wait, rebuild_dependents already waited for these; a stopped network container met later in the chain gets its own wait
   $waited = $wait ? array_flip($queue) : [];
-  $parents = $handled = $failed = $log = [];
+  $parents = $handled = $failed = $log = $depths = [];
+  // number of network containers above a container, by its template and theirs (a loop in the templates ends at the first repeat)
+  $templates = new DockerTemplates();
+  $depth = function($name) use ($templates) {
+    $seen = [];
+    while (strlen($name) && !isset($seen[$name]) && ($tmpl = $templates->getUserTemplate($name))) {
+      $seen[$name] = true;
+      $name = DockerUtil::templateNetworkContainer($tmpl);
+    }
+    return count($seen);
+  };
   networkDependentsLock();
-  while (($parent = array_shift($queue)) !== null) {
+  while ($queue) {
+    // upstream first: a network container that is rebuilt for one above it (e.g. vpn <- proxy <- app, with proxy and vpn
+    // both updated) is handled after that one, so its own dependents are rebuilt once, on its newest container
+    foreach ($queue as $name) $depths[$name] ??= $depth($name);
+    usort($queue, fn($a,$b) => $depths[$a] <=> $depths[$b]);
+    $parent = array_shift($queue);
     if (isset($parents[$parent])) continue;
     $parents[$parent] = true;
     $orphans = array_diff_key(DockerUtil::networkOrphans($parent),$handled);
