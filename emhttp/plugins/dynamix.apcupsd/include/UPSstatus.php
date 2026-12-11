@@ -22,17 +22,21 @@ require_once "$docroot/webGui/include/Helpers.php";
 $cfg = parse_plugin_cfg('dynamix.apcupsd');
 $overrideUpsCapacity = (int) htmlspecialchars($cfg['OVERRIDE_UPS_CAPACITY'] ?: 0);
 
+$statusText = static function($text) {
+  return html_entity_decode(strip_tags(_($text)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+};
+
 $state = [
-  'ONLINE'   => _('Online'),
-  'SLAVE'    => '('._('slave').')',
-  'TRIM'     => '('._('trim').')',
-  'BOOST'    => '('._('boost').')',
-  'COMMLOST' => _('Lost communication'),
-  'ONBATT'   => _('On battery'),
-  'NOBATT'   => _('No battery detected'),
-  'LOWBATT'  => _('Low on battery'),
-  'OVERLOAD' => _('UPS overloaded'),
-  'SHUTTING DOWN' => _('System goes down')
+  'ONLINE'   => $statusText('Online'),
+  'SLAVE'    => '('.$statusText('slave').')',
+  'TRIM'     => '('.$statusText('trim').')',
+  'BOOST'    => '('.$statusText('boost').')',
+  'COMMLOST' => $statusText('Lost communication'),
+  'ONBATT'   => $statusText('On battery'),
+  'NOBATT'   => $statusText('No battery detected'),
+  'LOWBATT'  => $statusText('Low on battery'),
+  'OVERLOAD' => $statusText('UPS overloaded'),
+  'SHUTTING DOWN' => $statusText('System goes down')
 ];
 
 $red     = 'red-text';
@@ -54,7 +58,7 @@ if (file_exists("/var/run/apcupsd.pid")) {
       break;
     case 'STATUS':
       $text = strtr($val, $state);
-      $status[1] = $val ? ['text' => $text, 'class' => strpos($val,'ONLINE')!==false ? $green : $red] : ['text' => _('Refreshing').'...', 'class' => $orange];
+      $status[1] = $val ? ['text' => $text, 'class' => strpos($val,'ONLINE')!==false ? $green : $red] : ['text' => $statusText('Refreshing').'...', 'class' => $orange];
       break;
     case 'BCHARGE':
       $charge = round(strtok($val,' '));
@@ -62,7 +66,7 @@ if (file_exists("/var/run/apcupsd.pid")) {
       break;
     case 'TIMELEFT':
       $time = round(strtok($val,' '));
-      $unit = _('minutes');
+      $unit = $statusText('minutes');
       $status[3] = ['text' => "$time $unit", 'class' => $time>$runtime ? $green : $red];
       break;
     case 'NOMPOWER':
@@ -107,7 +111,7 @@ if (file_exists("/var/run/apcupsd.pid")) {
     $status[6]['class'] = $withinRange ? $green : $red;
   }
 }
-if (empty($rows)) $result[] = ['message' => _('No information available')];
+if (empty($rows)) $result[] = ['message' => $statusText('No information available')];
 
 header('Content-Type: application/json');
 echo json_encode(['summary' => $status, 'details' => $result]);
