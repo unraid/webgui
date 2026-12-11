@@ -291,15 +291,22 @@ exit "$status"
 
     def test_failed_rollback_prevents_container_autostart(self):
         dispatch = '\ncase "$1" in\n' + SOURCE.read_text().split('\ncase "$1" in\n', 1)[1]
-        out = exercise(r'''
-FAILURE=alias-delete
+        for failure, status in (("alias-delete", 1), ("alias", 0)):
+            with self.subTest(failure=failure):
+                out = exercise(f"FAILURE={failure}\n" + r'''
+# Keep the autostart marker observable through dispatch's output redirection.
+# subprocess.run waits for EOF on this pipe, including the background child.
+exec 3>&1
 docker_read_options(){ :; }
 docker_service_start(){ :; }
-docker_container_start(){ echo autostart; }
+docker_container_start(){ echo autostart >&3; }
 set -- start
-''' + dispatch, expected_status=1)
-        self.assertIn("failed to remove unmarked Docker bridge shim shim-br0", out)
-        self.assertNotIn("autostart", out)
+''' + dispatch, expected_status=status)
+                if status:
+                    self.assertIn("failed to remove unmarked Docker bridge shim shim-br0", out)
+                    self.assertNotIn("autostart", out)
+                else:
+                    self.assertIn("autostart", out)
 
 
 if __name__ == "__main__":
