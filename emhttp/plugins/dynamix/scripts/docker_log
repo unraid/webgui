@@ -24,6 +24,7 @@ state() {
 # stderr are joined before run_cmd colours them: run_cmd reads only the stdout of its own command, and the stderr of
 # docker logs would pass it by, come first or land inside a stdout line. The last record shown can have had no
 # newline; Docker then writes the next record on the same line, so what follows it on the replayed line is shown.
+# Lengths are taken without the colour codes run_cmd puts around each line.
 # The first two lines are the colour legend of run_cmd, kept only the first time.
 # shellcheck disable=SC2016 # an awk program, not shell
 filter='
@@ -31,13 +32,14 @@ function rest() {
   if (length(line) <= size) return
   line = substr(line, size + 1)
   if (match(line, ts_re)) line = substr(line, RLENGTH + 1)
-  print lead line; fflush()
+  print lead line reset; fflush()
 }
 BEGIN {ts_re = "^[0-9]+-[0-9]+-[0-9]+T[0-9:.]+(Z|[+-][0-9:]+) "}
 NR <= skip {next}
 {
-  lead = ""; line = $0
+  lead = ""; reset = ""; line = $0
   if (match(line, /^\033\[[0-9;]*m/)) {lead = substr(line, 1, RLENGTH); line = substr(line, RLENGTH + 1)}
+  if (match(line, /\033\[[0-9;]*m$/)) {reset = substr(line, RSTART); line = substr(line, 1, RSTART - 1)}
   if (match(line, ts_re)) {
     ts = substr(line, 1, RLENGTH - 1)
     if (++n == 1) first = ts
@@ -47,7 +49,7 @@ NR <= skip {next}
     if (!found && last != "" && (ts == head || ts == last)) {found = 1; left = (ts == head ? heads : lasts) - 1; if (!left) rest(); next}
     line = substr(line, RLENGTH + 1)
   }
-  print lead line; fflush()
+  print lead line reset; fflush()
 }
 END {if (n) printf "%s %s %d %d %d\n", newest, first, n, n - at + 1, end > "/dev/fd/3"}'
 
@@ -55,7 +57,8 @@ last='' head='' heads=0 lasts=0 size=0 skip=0
 while :; do
   read -r status code seen <<<"$(state)"
   [[ -z $status ]] && break
-  if [[ -z $last ]]; then from=(-n "$rows"); else from=(--since "$last"); fi
+  # the first attach shows the last ROWS lines; a later one with no line shown yet shows all: every line is new
+  if [[ -n $last ]]; then from=(--since "$last"); elif ((skip)); then from=(); else from=(-n "$rows"); fi
   next=$(docker logs -f -t "${from[@]}" "$name" 2>&1 | $run grep -a --line-buffered '' /dev/stdin 2>&1 |
     awk -v last="$last" -v head="$head" -v heads="$heads" -v lasts="$lasts" -v size="$size" -v skip="$skip" "$filter" 3>&1 >&4)
   [[ -n $next ]] && read -r last head heads lasts size <<<"$next"
