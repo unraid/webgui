@@ -6,7 +6,8 @@
 # STOPPED (with %s for the exit code), STARTED and CLOSE are the translated messages.
 name=$1 rows=$2 stopped=$3 started=$4 close=$5
 run=/usr/local/emhttp/webGui/scripts/run_cmd
-# the window, while $( ) below collects only where the lines shown end: newest timestamp, first timestamp, line counts
+# the window, while $( ) below collects only where the lines shown end: newest timestamp, first timestamp, line counts,
+# length of the last line
 exec 4>&1
 
 state() {
@@ -19,33 +20,45 @@ state() {
 # back still come. The records the window already showed come first, as one block, and are skipped by record:
 # found by the timestamp of the first one (the first record of the last attach, or its first record with the
 # newest timestamp, whichever comes first) and skipped by count. Within one attach nothing is skipped, because
-# stdout and stderr lines need not come in timestamp order.
+# stdout and stderr lines need not come in timestamp order. Counting needs the lines in Docker's order, so stdout and
+# stderr are joined before run_cmd colours them: run_cmd reads only the stdout of its own command, and the stderr of
+# docker logs would pass it by, come first or land inside a stdout line. The last record shown can have had no
+# newline; Docker then writes the next record on the same line, so what follows it on the replayed line is shown.
 # The first two lines are the colour legend of run_cmd, kept only the first time.
 # shellcheck disable=SC2016 # an awk program, not shell
 filter='
+function rest() {
+  if (length(line) <= size) return
+  line = substr(line, size + 1)
+  if (match(line, ts_re)) line = substr(line, RLENGTH + 1)
+  print lead line; fflush()
+}
+BEGIN {ts_re = "^[0-9]+-[0-9]+-[0-9]+T[0-9:.]+(Z|[+-][0-9:]+) "}
 NR <= skip {next}
 {
   lead = ""; line = $0
   if (match(line, /^\033\[[0-9;]*m/)) {lead = substr(line, 1, RLENGTH); line = substr(line, RLENGTH + 1)}
-  if (match(line, /^[0-9]+-[0-9]+-[0-9]+T[0-9:.]+(Z|[+-][0-9:]+) /)) {
+  if (match(line, ts_re)) {
     ts = substr(line, 1, RLENGTH - 1)
     if (++n == 1) first = ts
     if (ts > newest) {newest = ts; at = n}
-    if (left) {left--; next}
-    if (!found && last != "" && (ts == head || ts == last)) {found = 1; left = (ts == head ? heads : lasts) - 1; next}
+    end = length(line)
+    if (left) {if (!--left) rest(); next}
+    if (!found && last != "" && (ts == head || ts == last)) {found = 1; left = (ts == head ? heads : lasts) - 1; if (!left) rest(); next}
     line = substr(line, RLENGTH + 1)
   }
   print lead line; fflush()
 }
-END {if (n) printf "%s %s %d %d\n", newest, first, n, n - at + 1 > "/dev/fd/3"}'
+END {if (n) printf "%s %s %d %d %d\n", newest, first, n, n - at + 1, end > "/dev/fd/3"}'
 
-last='' head='' heads=0 lasts=0 skip=0
+last='' head='' heads=0 lasts=0 size=0 skip=0
 while :; do
   read -r status code seen <<<"$(state)"
   [[ -z $status ]] && break
   if [[ -z $last ]]; then from=(-n "$rows"); else from=(--since "$last"); fi
-  next=$($run docker logs -f -t "${from[@]}" "$name" 2>&1 | awk -v last="$last" -v head="$head" -v heads="$heads" -v lasts="$lasts" -v skip="$skip" "$filter" 3>&1 >&4)
-  [[ -n $next ]] && read -r last head heads lasts <<<"$next"
+  next=$(docker logs -f -t "${from[@]}" "$name" 2>&1 | $run grep -a --line-buffered '' /dev/stdin 2>&1 |
+    awk -v last="$last" -v head="$head" -v heads="$heads" -v lasts="$lasts" -v size="$size" -v skip="$skip" "$filter" 3>&1 >&4)
+  [[ -n $next ]] && read -r last head heads lasts size <<<"$next"
   skip=2
   read -r status code start <<<"$(state)"
   [[ -z $status ]] && break
