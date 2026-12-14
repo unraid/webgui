@@ -83,11 +83,11 @@ if ($subaction) {
     $requestedDev = unscript(_var($_POST,'dev'));
     $capacity = vsize(_var($_POST,'cap'));
     $disk = false;
-    $oldCapacity = 0;
+    $oldCapacity = false;
     foreach ($lv->get_disk_stats($vm) as $diskInfo) {
       if (($diskInfo['device'] ?? '') === $requestedDev && !empty($diskInfo['file'])) {
         $disk = realpath($diskInfo['file']);
-        $oldCapacity = (float)($diskInfo['capacity'] ?? 0);
+        $oldCapacity = $diskInfo['capacity'] ?? false;
         break;
       }
     }
@@ -95,6 +95,8 @@ if ($subaction) {
     $diskPathAllowed = $disk && $mnt && strncmp($disk,$mnt.'/',strlen($mnt)+1)===0;
     if (!$diskPathAllowed) {
       $msg = "Error: invalid disk device";
+    } elseif (!is_numeric($oldCapacity) || !is_finite((float)$oldCapacity) || (float)$oldCapacity <= 0) {
+      $msg = "Error: unable to determine the current disk capacity";
     } elseif ($capacity <= $oldCapacity) {
       $msg = "Error: disk capacity has to be greater than the current capacity";
     } else {

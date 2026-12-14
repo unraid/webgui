@@ -579,7 +579,7 @@ case 'disk-resize':
 	if (preg_match('/\\A[A-Za-z0-9._-]+\\z/D',$dev)) foreach ($lv->get_disk_stats($domName) as $diskInfo) {
 		if (($diskInfo['device'] ?? '') !== $dev) continue;
 		$disk = $diskInfo['file'] ?? false;
-		$old_capacity = (float)($diskInfo['capacity'] ?? 0);
+		$old_capacity = $diskInfo['capacity'] ?? false;
 		break;
 	}
 	$capacity = vm_size_arg($request['cap'] ?? '');
@@ -587,6 +587,10 @@ case 'disk-resize':
 	$mntReal = realpath('/mnt');
 	if (!$diskReal || !$mntReal || strncmp($diskReal,$mntReal.'/',strlen($mntReal)+1)!==0) {
 		$arrResponse = ['error' => _('Invalid disk device')];
+		break;
+	}
+	if (!is_numeric($old_capacity) || !is_finite((float)$old_capacity) || (float)$old_capacity <= 0) {
+		$arrResponse = ['error' => _('Unable to determine the current disk capacity')];
 		break;
 	}
 	if ($capacity === false || vm_size_bytes($capacity) <= $old_capacity) {
