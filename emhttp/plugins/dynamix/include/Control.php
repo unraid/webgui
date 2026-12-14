@@ -82,6 +82,19 @@ function open_upload_state($uploadId,$nonBlocking=false) {
   return [is_array($state) ? $state : false,$handle,$path];
 }
 
+function write_upload_state($handle,$state) {
+  $encoded = json_encode($state);
+  if ($encoded === false || !is_resource($handle) || !rewind($handle)) return false;
+  $length = strlen($encoded);
+  $written = 0;
+  while ($written < $length) {
+    $count = @fwrite($handle,substr($encoded,$written));
+    if ($count === false || $count === 0) return false;
+    $written += $count;
+  }
+  return @ftruncate($handle,$length) && @fflush($handle);
+}
+
 function remove_upload_state($handle,$path,$file='') {
   if (is_resource($handle)) {flock($handle,LOCK_UN); fclose($handle);}
   if ($path) @unlink($path);
@@ -164,8 +177,11 @@ case 'upload':
     $stateHandle = @fopen($statePath,'x+b');
     if (!$stateHandle) {fclose($handle); @unlink($file); die('error:state');}
     $state = ['file'=>$file,'session'=>$sessionKey,'total'=>$total,'dev'=>(int)$stat['dev'],'ino'=>(int)$stat['ino']];
-    fwrite($stateHandle,json_encode($state));
-    fflush($stateHandle);
+    if (!write_upload_state($stateHandle,$state)) {
+      fclose($handle);
+      remove_upload_state($stateHandle,$statePath,$file);
+      die('error:state');
+    }
     flock($stateHandle,LOCK_UN);
     fclose($stateHandle);
     unset($stateHandle);
