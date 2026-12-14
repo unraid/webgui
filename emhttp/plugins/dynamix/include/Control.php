@@ -342,6 +342,31 @@ function remove_upload_state($handle,$path,$file='',$status='cleanup') {
   return true;
 }
 
+function cancel_upload($uploadId,$sessionKey) {
+  [$state,$stateHandle,$statePath] = open_upload_state($uploadId);
+  if (!is_resource($stateHandle)) {
+    [$stateHandle,$statePath] = create_upload_state($uploadId);
+    if (!$stateHandle) [$state,$stateHandle,$statePath] = open_upload_state($uploadId);
+  }
+  if (!is_resource($stateHandle)) return 'error:state';
+  if (!$state && is_resource($stateHandle) && fstat($stateHandle)['size'] === 0) {
+    $ok = write_upload_state($stateHandle,['status'=>'deleted','session'=>$sessionKey]);
+    flock($stateHandle,LOCK_UN); fclose($stateHandle);
+    return $ok ? 'stop' : 'error:state';
+  }
+  if ($state && ($state['status'] ?? '') === 'deleted' && hash_equals((string)($state['session'] ?? ''),$sessionKey)) {
+    flock($stateHandle,LOCK_UN); fclose($stateHandle);
+    return 'stop';
+  }
+  if ($state && hash_equals((string)($state['session'] ?? ''),$sessionKey)) {
+    if (!remove_upload_state($stateHandle,$statePath,upload_state_file($state),'deleted')) return 'error:cleanup';
+  } else {
+    flock($stateHandle,LOCK_UN); fclose($stateHandle);
+    return 'error:state';
+  }
+  return 'stop';
+}
+
 function cleanup_upload_states() {
   $expiry = time() - 3600;
   foreach (glob('/var/tmp/file-upload-*.json') ?: [] as $path) {
@@ -383,19 +408,8 @@ case 'upload':
   if ($initializing && (($uploadId !== '' && !upload_state_path($uploadId)) || $start !== 0 || $cancel !== 0)) die('error:state');
 
   if ($cancel === 1) {
-    if ($uploadId === '') die('error:state');
-    $statePaths = [upload_state_path($uploadId)];
-    foreach ($statePaths as $candidatePath) {
-      if (!preg_match('/\A\/var\/tmp\/file-upload-([a-f0-9]{48})\.json\z/D',(string)$candidatePath,$match)) continue;
-      [$state,$stateHandle,$statePath] = open_upload_state($match[1]);
-      if (!$state || ($state['status'] ?? 'pending') === 'success' || !hash_equals((string)($state['session'] ?? ''),$sessionKey)) {
-        if (is_resource($stateHandle)) {flock($stateHandle,LOCK_UN); fclose($stateHandle);}
-        continue;
-      }
-      if (!remove_upload_state($stateHandle,$statePath,upload_state_file($state),'deleted')) die('error:cleanup');
-      break;
-    }
-    die('stop');
+    if (!upload_state_path($uploadId)) die('error:state');
+    die(cancel_upload($uploadId,$sessionKey));
   }
 
   $newUpload = $start === 0 && ($uploadId === '' || $initializing);
@@ -569,26 +583,7 @@ case 'stop':
   $uploadId = (string)($_POST['uploadId'] ?? $_GET['uploadId'] ?? '');
   $sessionKey = upload_session_key();
   if (!$sessionKey || !upload_state_path($uploadId)) die('error:state');
-  [$state,$stateHandle,$statePath] = open_upload_state($uploadId);
-  if (!is_resource($stateHandle)) {
-    [$stateHandle,$statePath] = create_upload_state($uploadId);
-    if (!$stateHandle) [$state,$stateHandle,$statePath] = open_upload_state($uploadId);
-  }
-  if (!$state && is_resource($stateHandle) && fstat($stateHandle)['size'] === 0) {
-    $ok = write_upload_state($stateHandle,['status'=>'deleted','session'=>$sessionKey]);
-    flock($stateHandle,LOCK_UN); fclose($stateHandle);
-    die($ok ? 'stop' : 'error:state');
-  }
-  if ($state && ($state['status'] ?? '') === 'deleted' && hash_equals((string)($state['session'] ?? ''),$sessionKey)) {
-    flock($stateHandle,LOCK_UN); fclose($stateHandle);
-    die('stop');
-  }
-  if ($state && hash_equals((string)($state['session'] ?? ''),$sessionKey)) {
-    if (!remove_upload_state($stateHandle,$statePath,upload_state_file($state),'deleted')) die('error:cleanup');
-  } elseif (is_resource($stateHandle)) {
-    flock($stateHandle,LOCK_UN); fclose($stateHandle);
-  }
-  die('stop');
+  die(cancel_upload($uploadId,$sessionKey));
 case 'calc':
   extract(parse_plugin_cfg('dynamix',true));
   $source = explode("\n",rawurldecode($_POST['source'] ?? ''));
