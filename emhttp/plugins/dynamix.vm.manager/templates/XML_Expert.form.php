@@ -22,6 +22,12 @@
 		require_once "$docroot/webGui/include/Translations.php";
 	}
 
+	if ((isset($_POST['createvm']) || isset($_POST['updatevm']) || isset($_POST['createvmtemplate']))
+		&& !vm_domain_xml_allowed($_POST['xmldesc'] ?? null)) {
+		echo json_encode(['error' => _('VM definition contains an unsupported host resource')]);
+		exit;
+	}
+
 	$templateslocation = "/boot/config/plugins/dynamix.vm.manager/savedtemplates.json";
 
 	if (is_file($templateslocation)){

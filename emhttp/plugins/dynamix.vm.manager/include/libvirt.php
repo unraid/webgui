@@ -1015,6 +1015,10 @@ class Libvirt {
 	}
 
 	function domain_new($config) {
+		if (!vm_form_storage_allowed($config)) {
+			$this->last_error = 'VM definition contains an unsupported host resource';
+			return false;
+		}
 		# Set storage for disks.
 		foreach ($config['disk'] as $i => $disk) { $config['disk'][$i]['storage'] = $config['template']['storage'];}
 		// attempt to create all disk images if needed
@@ -1036,6 +1040,10 @@ class Libvirt {
 		$strXML = $this->config_to_xml($config);
 		$qemucmdline = $config['qemucmdline'];
 		$strXML = $this->appendqemucmdline($strXML,$qemucmdline);
+		if (!vm_domain_xml_allowed($strXML)) {
+			$this->last_error = 'VM definition contains an unsupported host resource';
+			return false;
+		}
 		// Start the VM now if requested
 		if (!empty($config['domain']['startnow'])) {
 			$tmp = libvirt_domain_create_xml($this->conn, $strXML);

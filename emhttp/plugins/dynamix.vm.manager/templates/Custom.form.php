@@ -23,6 +23,14 @@ if (substr($_SERVER['REQUEST_URI'],0,4) != '/VMs') {
 	require_once "$docroot/webGui/include/Translations.php";
 }
 
+if (isset($_POST['createvm']) || isset($_POST['updatevm']) || isset($_POST['createvmtemplate'])) {
+	$allowed = isset($_POST['xmldesc']) ? vm_domain_xml_allowed($_POST['xmldesc']) : vm_form_storage_allowed($_POST);
+	if (!$allowed) {
+		echo json_encode(['error' => _('VM definition contains an unsupported host resource')]);
+		exit;
+	}
+}
+
 $arrValidMachineTypes = getValidMachineTypes();
 $arrValidPCIDevices   = getValidPCIDevices();
 $arrValidGPUDevices   = getValidGPUDevices();
@@ -273,6 +281,10 @@ if (isset($_POST['updatevm'])) {
 			echo json_encode(['error' => $error]);
 			exit;
 		}
+	}
+	if (!vm_domain_xml_allowed($xml)) {
+		echo json_encode(['error' => _('VM definition contains an unsupported host resource')]);
+		exit;
 	}
 	// delete and create the VM
 	$lv->nvram_backup($uuid);
