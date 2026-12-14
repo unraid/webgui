@@ -56,7 +56,7 @@ if ($cmd=='pending') {
   if ($pendingRoot === false) die();
   foreach (explode('*',_var($_POST,'plugin')) as $plugin) {
     $plugin = trim($plugin);
-    if (!preg_match('/\\A[A-Za-z0-9][A-Za-z0-9._-]*\\.plg\\z/D',$plugin)) continue;
+    if (!preg_match('/\\A[A-Za-z0-9][A-Za-z0-9._+-]*\\.plg\\z/D',$plugin)) continue;
     $target = "$pendingRoot/$plugin";
     if (basename($target) !== $plugin || is_link($target) || realpath(dirname($target)) !== $pendingRoot) continue;
     file_put_contents($target,'multi',LOCK_EX);
