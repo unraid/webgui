@@ -327,9 +327,10 @@ if (isset($_POST['updateContainer']) || isset($_GET['updateContainer'])){
   }
   if ($invalidContainers) {
     $invalid = [];
-    foreach ($invalidContainers as $container) $invalid[] = addslashes(htmlspecialchars($container,ENT_QUOTES | ENT_SUBSTITUTE,'UTF-8'));
+    foreach ($invalidContainers as $container) $invalid[] = htmlspecialchars($container,ENT_QUOTES | ENT_SUBSTITUTE,'UTF-8');
     if ($echo) {
-      echo "<script>addLog('<p class=\"error\"><b>"._('Invalid container name').":</b> ".implode(', ',$invalid)."</p>');</script>";
+      $message = '<p class="error"><b>'._('Invalid container name').':</b> '.implode(', ',$invalid).'</p>';
+      echo '<script>addLog('.json_encode($message,JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE).');</script>';
       @flush();
     } else {
       http_response_code(400);
