@@ -68,6 +68,8 @@ function active_upload_work_path($path) {
     $entry = substr($path,0,$offset+strlen($id));
     if (is_array($state) && ($state['part'] ?? '') === '.file-upload-'.$id
         && same_upload_inode(@lstat($entry),$state['directory'] ?? [])) return true;
+    if (is_array($state) && ($state['publication']['part'] ?? '') === basename($entry)
+        && same_upload_inode(@lstat($entry),$state['publication'])) return true;
   }
   return false;
 }
@@ -167,12 +169,51 @@ function upload_handle_hash($handle) {
   return hash_final($hash);
 }
 
-function publish_upload_file($state,$handle) {
+function cleanup_upload_publication($state) {
+  $copy = $state['publication'] ?? null;
+  if (!$copy) return true;
+  if (!preg_match('/\A\.file-upload-[a-f0-9]{48}\z/D',(string)($copy['part'] ?? ''))) return false;
+  $parent = open_upload_directory($copy['root'] ?? '',$copy['parent'] ?? []);
+  if (!$parent) return false;
+  $path = $parent['path'].'/'.$copy['part'];
+  clearstatcache(true,$path);
+  $stat = @lstat($path);
+  if (!$stat) {
+    $entries = @scandir($parent['path']);
+    return $entries !== false && !in_array($copy['part'],$entries,true);
+  }
+  return ($stat['mode'] & 0170000) === 0100000 && same_upload_inode($stat,$copy) && @unlink($path);
+}
+
+function publish_upload_file(&$state,$handle,$stateHandle) {
   $work = upload_work_directory($state);
   $source = upload_state_file($state);
   if (!$work || !$source || !same_upload_inode(fstat($handle),$state) || !valid_upload_target($state['file'])) return false;
   $destination = open_upload_directory(dirname($state['file']),$state['parent'] ?? []);
   if (!$destination) return false;
+  $publishedStat = fstat($handle);
+  $copyHandle = false;
+  if ((int)$destination['stat']['dev'] !== (int)$publishedStat['dev']) {
+    $state['publication'] = ['root'=>dirname($state['file']),'parent'=>$state['parent'],'part'=>$state['part']];
+    if (!write_upload_state($stateHandle,$state)) return false;
+    $source = $destination['path'].'/'.$state['part'];
+    $copyHandle = @fopen($source,'x+b');
+    if (!$copyHandle) return false;
+    $publishedStat = fstat($copyHandle);
+    $state['publication']['dev'] = (int)$publishedStat['dev'];
+    $state['publication']['ino'] = (int)$publishedStat['ino'];
+    $ok = write_upload_state($stateHandle,$state) && rewind($handle)
+      && stream_copy_to_stream($handle,$copyHandle) === fstat($handle)['size']
+      && @fflush($copyHandle) && finalize_upload_metadata($copyHandle);
+    if ($ok) {
+      $originalHash = upload_handle_hash($handle);
+      $copyHash = upload_handle_hash($copyHandle);
+      $ok = is_string($originalHash) && is_string($copyHash) && hash_equals($originalHash,$copyHash)
+        && same_upload_inode(@lstat($source),$publishedStat);
+    }
+    if (!$ok) {fclose($copyHandle); return false;}
+  }
+  $published = false;
   for ($n=0;$n<10000;$n++) {
     $name = upload_numbered_name(basename($state['file']),$n);
     $target = $destination['path'].'/'.$name;
@@ -182,24 +223,13 @@ function publish_upload_file($state,$handle) {
     exec('/bin/mv -Tn -- '.escapeshellarg($source).' '.escapeshellarg($target).' 2>&1',$output,$status);
     clearstatcache(true,$source); clearstatcache(true,$target);
     if ($status === 0 && @lstat($source) === false) {
-      if (same_upload_inode(@lstat($target),$state)) return true;
-      $copy = @fopen($target,'rb');
-      $copyStat = $copy ? fstat($copy) : false;
-      $verified = $copyStat && ($copyStat['mode'] & 0170000) === 0100000
-        && same_upload_inode($copyStat,@lstat($target)) && $copyStat['size'] === fstat($handle)['size']
-        && (upload_metadata_matches($copy) || upload_uses_mount_permissions(upload_descriptor_path($copy)));
-      if ($verified) {
-        $originalHash = upload_handle_hash($handle);
-        $copyHash = upload_handle_hash($copy);
-        $verified = is_string($originalHash) && is_string($copyHash) && hash_equals($originalHash,$copyHash)
-          && same_upload_inode($copyStat,@lstat($target));
-      }
-      if ($copy) fclose($copy);
-      return $verified;
+      $published = same_upload_inode(@lstat($target),$publishedStat);
+      break;
     }
-    if (@lstat($source) === false || @lstat($target) === false) return false;
+    if (@lstat($source) === false || @lstat($target) === false) break;
   }
-  return false;
+  if ($copyHandle) fclose($copyHandle);
+  return $published;
 }
 
 function upload_uses_mount_permissions($descriptor) {
@@ -311,6 +341,10 @@ function remove_upload_state($handle,$path,$file='',$status='cleanup') {
         return false;
       }
     }
+  }
+  if (is_array($state ?? null) && !cleanup_upload_publication($state)) {
+    if (is_resource($handle)) {flock($handle,LOCK_UN); fclose($handle);}
+    return false;
   }
   $work = is_array($state ?? null) && isset($state['part']) ? upload_work_directory($state) : false;
   if (is_array($state ?? null) && isset($state['part']) && !$work && !upload_work_absent($state)) {
@@ -564,7 +598,7 @@ case 'upload':
       flock($stateHandle,LOCK_UN); fclose($stateHandle);
       die('error:state');
     }
-    if (!publish_upload_file($state,$handle)) {
+    if (!publish_upload_file($state,$handle,$stateHandle)) {
       flock($handle,LOCK_UN); fclose($handle);
       remove_upload_state($stateHandle,$statePath,upload_state_file($state));
       die('error:publish');
