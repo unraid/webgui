@@ -398,11 +398,12 @@ case 'upload':
       die('error:state');
     }
     $entry = $partial = '';
+    $ownedDirectory = $ownedFile = null;
     $handle = false;
-    $failInitialization = function($error) use (&$handle,&$partial,&$entry,$stateHandle,$statePath) {
+    $failInitialization = function($error) use (&$handle,&$partial,&$entry,&$ownedDirectory,&$ownedFile,$stateHandle,$statePath) {
       if (is_resource($handle)) fclose($handle);
-      if ($partial !== '') @unlink($partial);
-      if ($entry !== '') @rmdir($entry);
+      if ($ownedFile && same_upload_inode(@lstat($partial),$ownedFile)) @unlink($partial);
+      if ($ownedDirectory && same_upload_inode(@lstat($entry),$ownedDirectory)) @rmdir($entry);
       if (same_upload_inode(@lstat($statePath),fstat($stateHandle))) @unlink($statePath);
       flock($stateHandle,LOCK_UN); fclose($stateHandle);
       die($error);
@@ -415,11 +416,13 @@ case 'upload':
     if (!$workParent) $failInitialization('error:create');
     $entry = $workParent['path'].'/'.$part;
     if (!@mkdir($entry,0700)) $failInitialization('error:create');
+    $ownedDirectory = @lstat($entry);
     $work = open_upload_directory($entry);
     if (!$work) $failInitialization('error:create');
     $partial = $work['path'].'/data';
     $handle = @fopen($partial,'x+b');
     if (!$handle) $failInitialization('error:create');
+    $ownedFile = fstat($handle);
     $descriptor = upload_descriptor_path($handle);
     if (!$descriptor || (!@chmod($descriptor,0600) && !upload_uses_mount_permissions($descriptor))) $failInitialization('error:create');
     $stat = fstat($handle);
@@ -428,12 +431,7 @@ case 'upload':
       'workRoot'=>$workRoot,'workParent'=>['dev'=>(int)$workParent['stat']['dev'],'ino'=>(int)$workParent['stat']['ino']],
       'directory'=>['dev'=>(int)$work['stat']['dev'],'ino'=>(int)$work['stat']['ino']],
       'session'=>$sessionKey,'total'=>$total,'dev'=>(int)$stat['dev'],'ino'=>(int)$stat['ino']];
-    if (!write_upload_state($stateHandle,$state)) {
-      fclose($handle); @unlink($partial); @rmdir($entry);
-      if (same_upload_inode(@lstat($statePath),fstat($stateHandle))) @unlink($statePath);
-      flock($stateHandle,LOCK_UN); fclose($stateHandle);
-      die('error:state');
-    }
+    if (!write_upload_state($stateHandle,$state)) $failInitialization('error:state');
   } else {
     [$state,$stateHandle,$statePath] = open_upload_state($uploadId);
     if (!$state || ($state['status'] ?? 'pending') !== 'pending' || !hash_equals((string)($state['session'] ?? ''),$sessionKey)) {
