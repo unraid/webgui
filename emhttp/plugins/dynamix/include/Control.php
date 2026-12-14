@@ -36,8 +36,8 @@ function my_age($time) {
 }
 
 function validname($name) {
-  if (preg_match('/(?:^|\/)\.file-upload-[a-f0-9]{48}(?:\/|$)/',(string)$name)) return '';
   $path = realpath(dirname($name));
+  if ($path && active_upload_work_path($path.'/'.basename($name))) return '';
   return in_array(explode('/',$path)[1]??'',['mnt','boot']) ? $path.'/'.basename($name) : '';
 }
 
@@ -55,6 +55,21 @@ function valid_upload_target($name) {
 function same_upload_inode($left,$right) {
   return is_array($left) && is_array($right) && isset($left['dev'],$left['ino'],$right['dev'],$right['ino'])
     && (int)$left['dev'] === (int)$right['dev'] && (int)$left['ino'] === (int)$right['ino'];
+}
+
+function active_upload_work_path($path) {
+  if (!preg_match_all('/(?:^|\/)\.file-upload-([a-f0-9]{48})(?=\/|$)/',$path,$matches,PREG_OFFSET_CAPTURE)) return false;
+  foreach ($matches[1] as [$id,$offset]) {
+    $handle = @fopen(upload_state_path($id),'r');
+    if (!$handle) continue;
+    if (!flock($handle,LOCK_SH | LOCK_NB)) {fclose($handle); return true;}
+    $state = json_decode(stream_get_contents($handle),true);
+    flock($handle,LOCK_UN); fclose($handle);
+    $entry = substr($path,0,$offset+strlen($id));
+    if (is_array($state) && ($state['part'] ?? '') === '.file-upload-'.$id
+        && same_upload_inode(@lstat($entry),$state['directory'] ?? [])) return true;
+  }
+  return false;
 }
 
 function upload_descriptor_path($handle) {
@@ -514,8 +529,12 @@ case 'edit':
   $file = validname(rawurldecode($_POST['file']));
   die($file ? file_get_contents($file) : '');
 case 'save':
-  if ($file = validname(rawurldecode($_POST['file']))) file_put_contents($file,rawurldecode($_POST['data']));
-  die();
+  header('Content-Type: application/json');
+  $file = validname(rawurldecode($_POST['file'] ?? ''));
+  if (!$file) die(json_encode(['success'=>false,'error'=>_('The file cannot be saved at this location')]));
+  $data = rawurldecode($_POST['data'] ?? '');
+  $written = @file_put_contents($file,$data,LOCK_EX);
+  die(json_encode($written === strlen($data) ? ['success'=>true] : ['success'=>false,'error'=>_('Unable to save the file')]));
 case 'start':
   $active = '/var/tmp/file.manager.active';
   $jobs   = '/var/tmp/file.manager.jobs';

@@ -315,10 +315,16 @@ function fileEdit(id) {
     draggable: false,
     buttons: {
       "_(Save)_": function(){
-        $.post('/webGui/include/Control.php',{mode:'save', file:encodeURIComponent(source), data:encodeURIComponent(editor.session.getValue())});
-        dfm.window.dialog('close');
-        dfm.window.dialog('destroy');
-        setTimeout(loadList,100);
+        var editWindow = dfm.window;
+        $.post('/webGui/include/Control.php',{mode:'save', file:encodeURIComponent(source), data:encodeURIComponent(editor.session.getValue())},function(result){
+          if (result && result.success === true) {
+            editWindow.dialog('close');
+            editWindow.dialog('destroy');
+            setTimeout(loadList,100);
+          } else {
+            swal({title:"_(Save Error)_",text:(result && result.error) || "_(Unable to save the file)_",type:'error'});
+          }
+        }).fail(function(){swal({title:"_(Save Error)_",text:"_(Unable to save the file)_",type:'error'});});
       },
       "_(Cancel)_": function(){
         dfm.window.dialog('close');
