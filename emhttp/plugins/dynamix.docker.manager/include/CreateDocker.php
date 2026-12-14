@@ -635,7 +635,7 @@ function stripTags(string) {
 }
 
 function escapeConfig(string) {
-  return string.replace(/[&<>"']/g, function(character) {
+  return String(string ?? '').replace(/[&<>"']/g, function(character) {
     return {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[character];
   });
 }
