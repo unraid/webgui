@@ -95,10 +95,22 @@ function write_upload_state($handle,$state) {
   return @ftruncate($handle,$length) && @fflush($handle);
 }
 
-function remove_upload_state($handle,$path,$file='') {
-  if (is_resource($handle)) {flock($handle,LOCK_UN); fclose($handle);}
+function remove_upload_state($handle,$path,$file='',$status='cleanup') {
+  if (is_resource($handle)) {
+    rewind($handle);
+    $state = json_decode(stream_get_contents($handle),true);
+    if (is_array($state)) {
+      $state['status'] = $status;
+      if (!write_upload_state($handle,$state)) {
+        flock($handle,LOCK_UN); fclose($handle);
+        return false;
+      }
+    }
+  }
   if ($path) @unlink($path);
   if ($file) @unlink($file);
+  if (is_resource($handle)) {flock($handle,LOCK_UN); fclose($handle);}
+  return true;
 }
 
 function cleanup_upload_states() {
@@ -114,7 +126,7 @@ function cleanup_upload_states() {
       if (!$state && $statePath === $path) @unlink($statePath);
       continue;
     }
-    remove_upload_state($stateHandle,$statePath,upload_state_file($state));
+    remove_upload_state($stateHandle,$statePath,($state['status'] ?? 'pending') === 'success' ? '' : upload_state_file($state));
   }
 }
 
@@ -145,7 +157,7 @@ case 'upload':
     foreach ($statePaths as $candidatePath) {
       if (!preg_match('/\A\/var\/tmp\/file-upload-([a-f0-9]{48})\.json\z/D',(string)$candidatePath,$match)) continue;
       [$state,$stateHandle,$statePath] = open_upload_state($match[1]);
-      if (!$state || !hash_equals((string)($state['session'] ?? ''),$sessionKey)) {
+      if (!$state || ($state['status'] ?? 'pending') === 'success' || !hash_equals((string)($state['session'] ?? ''),$sessionKey)) {
         if (is_resource($stateHandle)) {flock($stateHandle,LOCK_UN); fclose($stateHandle);}
         continue;
       }
@@ -176,7 +188,8 @@ case 'upload':
     $statePath = upload_state_path($uploadId);
     $stateHandle = @fopen($statePath,'x+b');
     if (!$stateHandle) {fclose($handle); @unlink($file); die('error:state');}
-    $state = ['file'=>$file,'session'=>$sessionKey,'total'=>$total,'dev'=>(int)$stat['dev'],'ino'=>(int)$stat['ino']];
+    flock($stateHandle,LOCK_EX);
+    $state = ['status'=>'pending','file'=>$file,'session'=>$sessionKey,'total'=>$total,'dev'=>(int)$stat['dev'],'ino'=>(int)$stat['ino']];
     if (!write_upload_state($stateHandle,$state)) {
       fclose($handle);
       remove_upload_state($stateHandle,$statePath,$file);
@@ -187,7 +200,7 @@ case 'upload':
     unset($stateHandle);
   } else {
     [$state,$stateHandle,$statePath] = open_upload_state($uploadId);
-    if (!$state || !hash_equals((string)($state['session'] ?? ''),$sessionKey)) {
+    if (!$state || ($state['status'] ?? 'pending') !== 'pending' || !hash_equals((string)($state['session'] ?? ''),$sessionKey)) {
       if (is_resource($stateHandle)) {flock($stateHandle,LOCK_UN); fclose($stateHandle);}
       die('error:state');
     }
@@ -258,14 +271,15 @@ case 'upload':
   }
   if (!$complete) @touch($statePath);
   flock($handle,LOCK_UN); fclose($handle);
-  if (is_resource($stateHandle)) {flock($stateHandle,LOCK_UN); fclose($stateHandle);}
-  if ($complete) @unlink($statePath);
+  if ($complete) {
+    if (!remove_upload_state($stateHandle,$statePath,'','success')) die('error:state');
+  } elseif (is_resource($stateHandle)) {flock($stateHandle,LOCK_UN); fclose($stateHandle);}
   die(json_encode(['uploadId'=>$uploadId,'complete'=>$complete]));
 case 'stop':
   $uploadId = (string)($_POST['uploadId'] ?? $_GET['uploadId'] ?? '');
   $sessionKey = upload_session_key();
   [$state,$stateHandle,$statePath] = open_upload_state($uploadId);
-  if ($state && hash_equals((string)($state['session'] ?? ''),$sessionKey)) {
+  if ($state && ($state['status'] ?? 'pending') !== 'success' && hash_equals((string)($state['session'] ?? ''),$sessionKey)) {
     remove_upload_state($stateHandle,$statePath,upload_state_file($state));
   } elseif (is_resource($stateHandle)) {
     flock($stateHandle,LOCK_UN); fclose($stateHandle);
