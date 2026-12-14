@@ -107,8 +107,17 @@ function remove_upload_state($handle,$path,$file='',$status='cleanup') {
       }
     }
   }
-  if ($path) @unlink($path);
-  if ($file) @unlink($file);
+  if ($file && !@unlink($file)) {
+    $entries = @scandir(dirname($file));
+    if ($entries === false || in_array(basename($file),$entries,true)) {
+      if (is_resource($handle)) {flock($handle,LOCK_UN); fclose($handle);}
+      return false;
+    }
+  }
+  if ($path && !@unlink($path) && $status !== 'success' && file_exists($path)) {
+    if (is_resource($handle)) {flock($handle,LOCK_UN); fclose($handle);}
+    return false;
+  }
   if (is_resource($handle)) {flock($handle,LOCK_UN); fclose($handle);}
   return true;
 }
@@ -168,7 +177,7 @@ case 'upload':
       }
       $stat = @lstat($target);
       $sameFile = valid_upload_target($target) && $stat && (int)$stat['dev'] === (int)($state['dev'] ?? -1) && (int)$stat['ino'] === (int)($state['ino'] ?? -1);
-      remove_upload_state($stateHandle,$statePath,$sameFile ? $target : '');
+      if (!remove_upload_state($stateHandle,$statePath,$sameFile ? $target : '')) die('error:cleanup');
       break;
     }
     die('stop');
@@ -280,7 +289,7 @@ case 'stop':
   $sessionKey = upload_session_key();
   [$state,$stateHandle,$statePath] = open_upload_state($uploadId);
   if ($state && ($state['status'] ?? 'pending') !== 'success' && hash_equals((string)($state['session'] ?? ''),$sessionKey)) {
-    remove_upload_state($stateHandle,$statePath,upload_state_file($state));
+    if (!remove_upload_state($stateHandle,$statePath,upload_state_file($state))) die('error:cleanup');
   } elseif (is_resource($stateHandle)) {
     flock($stateHandle,LOCK_UN); fclose($stateHandle);
   }
