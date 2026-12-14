@@ -383,7 +383,7 @@ if (isset($_GET['xmlTemplate'])) {
     }
     $xml['Overview'] = str_replace(['[', ']'], ['<', '>'], $xml['Overview']);
     $xml['Description'] = $xml['Overview'] = strip_tags(str_replace("<br>","\n", $xml['Overview']));
-    echo "<script>var Settings=".json_encode($xml).";</script>";
+    echo "<script>var Settings=".json_encode($xml, JSON_HEX_TAG | JSON_INVALID_UTF8_SUBSTITUTE).";</script>";
   }
 }
 echo "<script>var Allocations=".json_encode(getAllocations()).";</script>";
