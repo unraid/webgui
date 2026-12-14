@@ -246,7 +246,8 @@ function create_upload_state($uploadId) {
   if (fstat($handle)['size'] !== 0) {flock($handle,LOCK_UN); fclose($handle); return [false,$path];}
   $descriptor = upload_descriptor_path($handle);
   if (!$descriptor || !@chmod($descriptor,0600)) {
-    flock($handle,LOCK_UN); fclose($handle); @unlink($path);
+    if (same_upload_inode(@lstat($path),fstat($handle))) @unlink($path);
+    flock($handle,LOCK_UN); fclose($handle);
     return [false,$path];
   }
   return [$handle,$path];
@@ -333,8 +334,8 @@ function cleanup_upload_states() {
     if (!is_resource($stateHandle)) continue;
     $stateMtime = @filemtime($statePath);
     if (!$state || $statePath !== $path || $stateMtime === false || $stateMtime > $expiry) {
-      if (is_resource($stateHandle)) {flock($stateHandle,LOCK_UN); fclose($stateHandle);}
-      if (!$state && $statePath === $path) @unlink($statePath);
+      if (!$state && $statePath === $path && same_upload_inode(@lstat($statePath),fstat($stateHandle))) @unlink($statePath);
+      flock($stateHandle,LOCK_UN); fclose($stateHandle);
       continue;
     }
     $complete = ($state['status'] ?? 'pending') === 'success';
@@ -402,7 +403,8 @@ case 'upload':
       if (is_resource($handle)) fclose($handle);
       if ($partial !== '') @unlink($partial);
       if ($entry !== '') @rmdir($entry);
-      flock($stateHandle,LOCK_UN); fclose($stateHandle); @unlink($statePath);
+      if (same_upload_inode(@lstat($statePath),fstat($stateHandle))) @unlink($statePath);
+      flock($stateHandle,LOCK_UN); fclose($stateHandle);
       die($error);
     };
     $parent = open_upload_directory(dirname($file));
@@ -428,7 +430,8 @@ case 'upload':
       'session'=>$sessionKey,'total'=>$total,'dev'=>(int)$stat['dev'],'ino'=>(int)$stat['ino']];
     if (!write_upload_state($stateHandle,$state)) {
       fclose($handle); @unlink($partial); @rmdir($entry);
-      flock($stateHandle,LOCK_UN); fclose($stateHandle); @unlink($statePath);
+      if (same_upload_inode(@lstat($statePath),fstat($stateHandle))) @unlink($statePath);
+      flock($stateHandle,LOCK_UN); fclose($stateHandle);
       die('error:state');
     }
   } else {
