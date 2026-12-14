@@ -193,7 +193,9 @@ function publish_upload_file(&$state,$handle,$stateHandle) {
   if (!$destination) return false;
   $publishedStat = fstat($handle);
   $copyHandle = false;
-  if ((int)$destination['stat']['dev'] !== (int)$publishedStat['dev']) {
+  // Creating the final copy through its share applies that share's placement policy.
+  $userShare = preg_match('#\A/mnt/user0?/[^/]+/#',$state['file']) === 1;
+  if ($userShare || (int)$destination['stat']['dev'] !== (int)$publishedStat['dev']) {
     $state['publication'] = ['root'=>dirname($state['file']),'parent'=>$state['parent'],'part'=>$state['part']];
     if (!write_upload_state($stateHandle,$state)) return false;
     $source = $destination['path'].'/'.$state['part'];
