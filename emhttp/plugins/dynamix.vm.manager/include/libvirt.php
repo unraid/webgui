@@ -1006,15 +1006,15 @@ class Libvirt {
 	}
 
 	function domain_new($config) {
-		if (!vm_form_storage_allowed($config)) {
-			$this->last_error = 'VM definition contains an unsupported host resource';
+		if (!vm_form_storage_allowed($config,$validationError)) {
+			$this->last_error = $validationError ?? 'VM definition contains an unsupported host resource';
 			return false;
 		}
 		# Set storage for disks.
 		foreach ($config['disk'] as $i => $disk) { $config['disk'][$i]['storage'] = $config['template']['storage'];}
 		$preview = $this->appendqemucmdline($this->config_to_xml($config,false,false),$config['qemucmdline'] ?? '');
-		if (!vm_domain_xml_allowed($preview)) {
-			$this->last_error = 'VM definition contains an unsupported host resource';
+		if (!vm_domain_xml_allowed($preview,$validationError)) {
+			$this->last_error = $validationError ?? 'VM definition contains an unsupported host resource';
 			return false;
 		}
 		// attempt to create all disk images if needed
@@ -1036,8 +1036,8 @@ class Libvirt {
 		$strXML = $this->config_to_xml($config);
 		$qemucmdline = $config['qemucmdline'];
 		$strXML = $this->appendqemucmdline($strXML,$qemucmdline);
-		if (!vm_domain_xml_allowed($strXML)) {
-			$this->last_error = 'VM definition contains an unsupported host resource';
+		if (!vm_domain_xml_allowed($strXML,$validationError)) {
+			$this->last_error = $validationError ?? 'VM definition contains an unsupported host resource';
 			return false;
 		}
 		// Start the VM now if requested

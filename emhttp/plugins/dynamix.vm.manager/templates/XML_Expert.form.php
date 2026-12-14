@@ -23,8 +23,8 @@
 	}
 
 	if ((isset($_POST['createvm']) || isset($_POST['updatevm']) || isset($_POST['createvmtemplate']))
-		&& !vm_domain_xml_allowed($_POST['xmldesc'] ?? null)) {
-		echo json_encode(['error' => _('VM definition contains an unsupported host resource')]);
+		&& !vm_domain_xml_allowed($_POST['xmldesc'] ?? null,$validationError)) {
+		echo json_encode(['error' => _($validationError ?? 'VM definition contains an unsupported host resource')]);
 		exit;
 	}
 

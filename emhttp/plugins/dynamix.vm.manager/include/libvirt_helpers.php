@@ -238,7 +238,12 @@ function vm_device_path_allowed($path,$type,$root='/dev') {
 	return $resolved !== false && @filetype($resolved) === $type;
 }
 
-function vm_domain_xml_allowed($xml) {
+function vm_qemu_override_error() {
+	return 'QEMU command-line overrides cannot be saved. Keep a copy of the VM XML, move supported options into VM settings or standard XML, and clear the QEMU Command Line field before saving.';
+}
+
+function vm_domain_xml_allowed($xml,&$error=null) {
+	$error = null;
 	if (!is_string($xml)) return false;
 	if ($xml === '' || strlen($xml) > 262144 || preg_match('/<!DOCTYPE|<!ENTITY/i',$xml)) return false;
 	$dom = new DOMDocument();
@@ -251,8 +256,10 @@ function vm_domain_xml_allowed($xml) {
 		$name = $node->localName;
 		$parent = $node->parentNode;
 		$parentName = $parent instanceof DOMElement ? $parent->localName : '';
-		if (in_array($name,['commandline','arg','env'],true)) return false;
-		if ($node->namespaceURI === 'http://libvirt.org/schemas/domain/qemu/1.0') return false;
+		if (in_array($name,['commandline','arg','env'],true) || $node->namespaceURI === 'http://libvirt.org/schemas/domain/qemu/1.0') {
+			$error = vm_qemu_override_error();
+			return false;
+		}
 		if ($name === 'hostdev' && ($parentName !== 'devices' || $node->getAttribute('mode') !== 'subsystem'
 			|| !in_array($node->getAttribute('type'),['usb','pci'],true))) return false;
 		if ($name === 'filesystem' && ($parentName !== 'devices' || $node->getAttribute('type') !== 'mount')) return false;
@@ -322,8 +329,13 @@ function vm_domain_xml_allowed($xml) {
 	return true;
 }
 
-function vm_form_storage_allowed($config) {
+function vm_form_storage_allowed($config,&$error=null) {
+	$error = null;
 	if (!is_array($config) || !is_array($config['domain'] ?? null)) return false;
+	if (isset($config['qemucmdline']) && (!is_string($config['qemucmdline']) || trim($config['qemucmdline']) !== '')) {
+		$error = vm_qemu_override_error();
+		return false;
+	}
 	$name = $config['domain']['name'] ?? '';
 	$uuid = $config['domain']['uuid'] ?? '';
 	if (!is_string($name) || str_contains($name,'/') || str_contains($name,"\0") || in_array($name,['.','..'],true)) return false;
@@ -2989,7 +3001,7 @@ function addtemplatexml($post) {
 	global $templateslocation,$lv,$config;
 	$savedtemplates = json_decode(file_get_contents($templateslocation),true);
 	if (isset($post['xmldesc'])) {
-		if (!vm_domain_xml_allowed($post['xmldesc'])) return ['error' => _('VM definition contains an unsupported host resource')];
+		if (!vm_domain_xml_allowed($post['xmldesc'],$validationError)) return ['error' => _($validationError ?? 'VM definition contains an unsupported host resource')];
 		$data = explode("\n",$post['xmldesc']);
 		foreach ($data as $k => $line) {
 			if (strpos($line,"uuid")) unset($data[$k]);

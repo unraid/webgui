@@ -24,9 +24,9 @@ if (substr($_SERVER['REQUEST_URI'],0,4) != '/VMs') {
 }
 
 if (isset($_POST['createvm']) || isset($_POST['updatevm']) || isset($_POST['createvmtemplate'])) {
-	$allowed = isset($_POST['xmldesc']) ? vm_domain_xml_allowed($_POST['xmldesc']) : vm_form_storage_allowed($_POST);
+	$allowed = isset($_POST['xmldesc']) ? vm_domain_xml_allowed($_POST['xmldesc'],$validationError) : vm_form_storage_allowed($_POST,$validationError);
 	if (!$allowed) {
-		echo json_encode(['error' => _('VM definition contains an unsupported host resource')]);
+		echo json_encode(['error' => _($validationError ?? 'VM definition contains an unsupported host resource')]);
 		exit;
 	}
 }
@@ -272,8 +272,8 @@ if (isset($_POST['updatevm'])) {
 	} else {
 		// form view
 		$preview = vm_updated_domain_xml($strXML,$_POST,false);
-		if (!vm_domain_xml_allowed($preview)) {
-			echo json_encode(['error' => _('VM definition contains an unsupported host resource')]);
+		if (!vm_domain_xml_allowed($preview,$validationError)) {
+			echo json_encode(['error' => _($validationError ?? 'VM definition contains an unsupported host resource')]);
 			exit;
 		}
 		if ($directoryMove) {
@@ -295,8 +295,8 @@ if (isset($_POST['updatevm'])) {
 			exit;
 		}
 	}
-	if (!vm_domain_xml_allowed($xml)) {
-		$error = _('VM definition contains an unsupported host resource');
+	if (!vm_domain_xml_allowed($xml,$validationError)) {
+		$error = _($validationError ?? 'VM definition contains an unsupported host resource');
 		if (!$restoreDirectory()) $error .= '. '._('Unable to restore the VM folder');
 		echo json_encode(['error' => $error]);
 		exit;
@@ -1852,7 +1852,7 @@ foreach ($arrConfig['nic'] as $i => $arrNic) {
 		_(QEMU Command Line)_:</td>
 		<?$qemurows = $arrConfig['qemucmdline']=="" ? 2 : 15;?>
 		<td>
-			_(Advanced tuning options)_<br>
+			_(Existing overrides must be migrated before saving)_<br>
 			<textarea id="qemucmdline" name="qemucmdline" class="xmlqemu" rows="<?=$qemurows?>" onchange="QEMUChgCmd(this)"><?=htmlspecialchars($arrConfig['qemucmdline'])."\n".htmlspecialchars($arrConfig['qemuoverride'])?></textarea>
 		</td>
 		<td></td>
@@ -1861,9 +1861,9 @@ foreach ($arrConfig['nic'] as $i => $arrNic) {
 
 <blockquote class="inline_help">
 	<p>
-		If you need to add QEMU arguments to the XML</p>
-		Examples can be found on the Libvirt page => <a href="https://libvirt.org/kbase/qemu-passthrough-security.html " target="_blank">https://libvirt.org/kbase/qemu-passthrough-security.html</a>
+		QEMU command-line overrides cannot be saved. Keep a copy of the existing VM XML, move supported options into VM Manager fields or standard XML, then clear this field before saving.
 	</p>
+	<p>A rejected save leaves the existing VM definition unchanged.</p>
 </blockquote>
 
 <table class="timers">
