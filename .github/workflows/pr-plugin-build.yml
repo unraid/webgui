@@ -104,6 +104,15 @@ jobs:
              ! git diff --quiet "$BASE_SHA" HEAD -- "$dialogs"; then
             printf '%s\n' "$dialogs" >> changed_files.txt
           fi
+          # Keep the Docker environment helper with either selected caller.
+          docker_helper=emhttp/plugins/dynamix.docker.manager/include/Helpers.php
+          for caller in emhttp/plugins/dynamix.docker.manager/include/CreateDocker.php emhttp/plugins/dynamix.docker.manager/scripts/update_container; do
+            if grep -Fxq "$caller" changed_files.txt &&
+               git show "HEAD:$caller" | grep -F docker_env_option > /dev/null &&
+               ! git diff --quiet "$BASE_SHA" HEAD -- "$docker_helper"; then
+              printf '%s\n' "$docker_helper" >> changed_files.txt
+            fi
+          done
           LC_ALL=C sort -u changed_files.txt -o changed_files.txt
           # Payload layout:
           #   build/pr.patch          unified diff of all changed TEXT files (system-relative paths)
