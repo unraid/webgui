@@ -171,7 +171,7 @@ function upload_handle_hash($handle) {
 
 function cleanup_upload_publication($state) {
   $copy = $state['publication'] ?? null;
-  if (!$copy) return true;
+  if (!$copy || ($copy['consumed'] ?? false) === true) return true;
   if (!preg_match('/\A\.file-upload-[a-f0-9]{48}\z/D',(string)($copy['part'] ?? ''))) return false;
   $parent = open_upload_directory($copy['root'] ?? '',$copy['parent'] ?? []);
   if (!$parent) return false;
@@ -229,6 +229,10 @@ function publish_upload_file(&$state,$handle,$stateHandle) {
       break;
     }
     if (@lstat($source) === false || @lstat($target) === false) break;
+  }
+  if ($published && isset($state['publication'])) {
+    $state['publication']['consumed'] = true;
+    write_upload_state($stateHandle,$state);
   }
   if ($copyHandle) fclose($copyHandle);
   return $published;
@@ -332,10 +336,10 @@ function write_upload_state($handle,$state) {
   return false;
 }
 
-function remove_upload_state($handle,$path,$file='',$status='cleanup') {
+function remove_upload_state($handle,$path,$file='',$status='cleanup',$latestState=null) {
   if (is_resource($handle)) {
     rewind($handle);
-    $state = read_upload_state($handle);
+    $state = $latestState ?? read_upload_state($handle);
     if (is_array($state)) {
       $state['status'] = $status === 'deleted' ? 'cleanup' : $status;
       if (!write_upload_state($handle,$state)) {
@@ -343,10 +347,6 @@ function remove_upload_state($handle,$path,$file='',$status='cleanup') {
         return false;
       }
     }
-  }
-  if (is_array($state ?? null) && !cleanup_upload_publication($state)) {
-    if (is_resource($handle)) {flock($handle,LOCK_UN); fclose($handle);}
-    return false;
   }
   $work = is_array($state ?? null) && isset($state['part']) ? upload_work_directory($state) : false;
   if (is_array($state ?? null) && isset($state['part']) && !$work && !upload_work_absent($state)) {
@@ -362,6 +362,10 @@ function remove_upload_state($handle,$path,$file='',$status='cleanup') {
     }
   }
   if ($work && !@rmdir($work['entry'])) {
+    if (is_resource($handle)) {flock($handle,LOCK_UN); fclose($handle);}
+    return false;
+  }
+  if (is_array($state ?? null) && !cleanup_upload_publication($state)) {
     if (is_resource($handle)) {flock($handle,LOCK_UN); fclose($handle);}
     return false;
   }
@@ -610,7 +614,7 @@ case 'upload':
   flock($handle,LOCK_UN); fclose($handle);
   $cleanupPending = false;
   if ($complete) {
-    $cleanupPending = !remove_upload_state($stateHandle,$statePath,'','success');
+    $cleanupPending = !remove_upload_state($stateHandle,$statePath,'','success',$state);
   } elseif (is_resource($stateHandle)) {flock($stateHandle,LOCK_UN); fclose($stateHandle);}
   $reply = ['uploadId'=>$uploadId,'complete'=>$complete];
   if ($cleanupPending) $reply['cleanupPending'] = true;
