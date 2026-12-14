@@ -305,6 +305,8 @@ function fileEdit(id) {
   }
   // file editor dialog
   var saving = false;
+  var editSession = editor.session;
+  var editControl = editor;
   dfm.window.html($("#dfm_templateEditFile").html().dfm_build());
   delete window.dfm_file_source;
   dfm.window.dialog({
@@ -323,13 +325,16 @@ function fileEdit(id) {
         var editWindow = dfm.window;
         var saveButton = editWindow.dialog('widget').find('.ui-dialog-buttonpane button').first();
         saveButton.prop('disabled',true);
+        var wasReadOnly = editControl.getReadOnly();
+        editControl.setReadOnly(true);
         function saveFailed(message) {
           if (editWindow.data('editorInstance') !== editInstance) return;
           saving = false;
+          editControl.setReadOnly(wasReadOnly);
           saveButton.prop('disabled',false);
           swal({title:"_(Save Error)_",text:message,type:'error'});
         }
-        $.post('/webGui/include/Control.php',{mode:'save', file:encodeURIComponent(source), data:encodeURIComponent(editor.session.getValue())},function(result){
+        $.post('/webGui/include/Control.php',{mode:'save', file:encodeURIComponent(source), data:encodeURIComponent(editSession.getValue())},function(result){
           if (editWindow.data('editorInstance') !== editInstance) return;
           if (result && result.success === true) {
             editWindow.dialog('close');
