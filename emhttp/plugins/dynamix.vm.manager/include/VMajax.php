@@ -132,6 +132,7 @@ function vm_template_payload_allowed($template) {
 		|| !is_string($template['icon']) || $template['icon'] === '' || basename($template['icon']) !== $template['icon']
 		|| preg_match('/[\x00-\x1f\x7f]/',$template['icon'])) return false;
 	if ($template['form'] === 'Custom.form.php' && (!isset($template['os']) || !is_string($template['os']) || $template['os'] === '')) return false;
+	if (json_encode($template) === false) return false;
 	return !isset($template['overrides']) || is_array($template['overrides']);
 }
 
@@ -978,7 +979,8 @@ case 'vm-template-import':
 			$arrResponse = ['success' => false, 'code' => 'template-exists', 'template_name' => $template_name, 'error' => _("Template exists")];
 		} else {
 			$ut[$template_name] = $template;
-			$error = file_put_contents($templateslocation,json_encode($ut,JSON_PRETTY_PRINT));;
+			$encoded = json_encode($ut,JSON_PRETTY_PRINT);
+			$error = $encoded === false ? false : file_put_contents($templateslocation,$encoded);
 			if ($error !== false)  $arrResponse = ['success' => true];
 			else {
 				$arrResponse = ['success' => false, 'error' => _("Template file write failed")];
