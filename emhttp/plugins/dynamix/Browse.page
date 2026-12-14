@@ -1278,7 +1278,6 @@ function stopUpload(file,error,errorType,uploadId,filePath) {
   window.onbeforeunload = null;
   currentXhr = null;
   if (uploadId) $.post('/webGui/include/Control.php',{mode:'stop',uploadId:uploadId});
-  else if (!error && filePath) $.post('/webGui/include/Control.php',{mode:'upload',file:filePath,cancel:1});
   $('#dfm_uploadButton').val("_(Upload)_").prop('onclick',null).off('click').click(function(){$('#dfm_upload').click();});
   $('#dfm_uploadStatus').html('');
   $('#dfm_upload').val('');
@@ -1307,6 +1306,22 @@ function downloadFile(source) {
 
 function uploadFile(files,index,start,time,prefetchedBuffer,uploadId) {
   var file = files[index];
+  var filePath = dir.replace(/\/+$/, '') + '/' + file.name;
+  if (start === 0 && !uploadId) {
+    currentXhr = null;
+    $.post('/webGui/include/Control.php',{mode:'upload-init',file:encodeURIComponent(filePath),total:file.size},function(reply) {
+      var result;
+      try { result = typeof reply === 'string' ? JSON.parse(reply) : reply; } catch (e) { result = {}; }
+      if (!result || !result.uploadId) {
+        stopUpload(file.name,true,reply === 'error:target' ? 'target' : null);
+      } else if (cancel === 1) {
+        stopUpload(file.name,false,null,result.uploadId);
+      } else {
+        uploadFile(files,index,0,time,prefetchedBuffer,result.uploadId);
+      }
+    }).fail(function() {stopUpload(file.name,cancel !== 1,'network');});
+    return;
+  }
   var slice = 20971520; // 20MB chunks - no Base64 overhead, raw binary
   var next = start + slice;
   var blob = file.slice(start, next);
@@ -1317,7 +1332,6 @@ function uploadFile(files,index,start,time,prefetchedBuffer,uploadId) {
 
   var xhr = new XMLHttpRequest();
   currentXhr = xhr; // Store for abort capability
-  var filePath = dir.replace(/\/+$/, '') + '/' + file.name;
   var url = '/webGui/include/Control.php?mode=upload&start=' + start + '&total=' + file.size + '&cancel=' + cancel;
   if (uploadId) url += '&uploadId=' + encodeURIComponent(uploadId); else url += '&file=' + encodeURIComponent(filePath);
   xhr.open('POST', url, true);

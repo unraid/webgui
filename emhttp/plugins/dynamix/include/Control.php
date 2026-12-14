@@ -140,29 +140,28 @@ function cleanup_upload_states() {
 }
 
 $mode = $_POST['mode'] ?? $_GET['mode'] ?? '';
-if (in_array($mode,['upload','stop'],true) && ($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
+if (in_array($mode,['upload-init','upload','stop'],true) && ($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
   http_response_code(405);
   header('Allow: POST');
   die('error:post-required');
 }
-if ($mode === 'upload') cleanup_upload_states();
+if (in_array($mode,['upload-init','upload'],true)) cleanup_upload_states();
 
 switch ($mode) {
+case 'upload-init':
 case 'upload':
+  $initializing = $mode === 'upload-init';
   $uploadId = (string)($_POST['uploadId'] ?? $_GET['uploadId'] ?? '');
   $start = (int)($_POST['start'] ?? $_GET['start'] ?? 0);
   $cancel = (int)($_POST['cancel'] ?? $_GET['cancel'] ?? 0);
   $total = (int)($_POST['total'] ?? $_GET['total'] ?? 0);
   $sessionKey = upload_session_key();
   if (!$sessionKey || $start < 0) die('error:session');
+  if ($initializing && ($uploadId !== '' || $start !== 0 || $cancel !== 0)) die('error:state');
 
   if ($cancel === 1) {
-    $cancelTarget = '';
-    if ($uploadId === '') {
-      $cancelTarget = valid_upload_target(rawurldecode($_POST['file'] ?? $_GET['file'] ?? ''));
-      if (!$cancelTarget) die('stop');
-    }
-    $statePaths = $uploadId !== '' ? [upload_state_path($uploadId)] : (glob('/var/tmp/file-upload-*.json') ?: []);
+    if ($uploadId === '') die('error:state');
+    $statePaths = [upload_state_path($uploadId)];
     foreach ($statePaths as $candidatePath) {
       if (!preg_match('/\A\/var\/tmp\/file-upload-([a-f0-9]{48})\.json\z/D',(string)$candidatePath,$match)) continue;
       [$state,$stateHandle,$statePath] = open_upload_state($match[1]);
@@ -171,10 +170,6 @@ case 'upload':
         continue;
       }
       $target = (string)($state['file'] ?? '');
-      if ($uploadId === '' && $target !== $cancelTarget) {
-        flock($stateHandle,LOCK_UN); fclose($stateHandle);
-        continue;
-      }
       $stat = @lstat($target);
       $sameFile = valid_upload_target($target) && $stat && (int)$stat['dev'] === (int)($state['dev'] ?? -1) && (int)$stat['ino'] === (int)($state['ino'] ?? -1);
       if (!remove_upload_state($stateHandle,$statePath,$sameFile ? $target : '')) die('error:cleanup');
@@ -230,6 +225,12 @@ case 'upload':
       remove_upload_state($stateHandle,$statePath);
       die('error:open');
     }
+  }
+
+  if ($initializing) {
+    if (is_resource($stateHandle ?? null)) {flock($stateHandle,LOCK_UN); fclose($stateHandle);}
+    fclose($handle);
+    die(json_encode(['uploadId'=>$uploadId,'complete'=>false]));
   }
 
   if (!isset($stateHandle)) [$state,$stateHandle,$statePath] = open_upload_state($uploadId);
