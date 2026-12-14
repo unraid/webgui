@@ -294,6 +294,8 @@ function fileEdit(id) {
     return;
   }
   dfm.window = $("#dfm_dialogWindow");
+  var editInstance = {};
+  dfm.window.data("editorInstance",editInstance);
   window.dfm_file_source = source;
   if (!known.includes(ext)) {
     // file viewer - supported file extensions: .pdf, .jpg, .png, .jpeg, .gif
@@ -317,6 +319,7 @@ function fileEdit(id) {
       "_(Save)_": function(){
         var editWindow = dfm.window;
         $.post('/webGui/include/Control.php',{mode:'save', file:encodeURIComponent(source), data:encodeURIComponent(editor.session.getValue())},function(result){
+          if (editWindow.data('editorInstance') !== editInstance) return;
           if (result && result.success === true) {
             editWindow.dialog('close');
             editWindow.dialog('destroy');
@@ -324,9 +327,10 @@ function fileEdit(id) {
           } else {
             swal({title:"_(Save Error)_",text:(result && result.error) || "_(Unable to save the file)_",type:'error'});
           }
-        }).fail(function(){swal({title:"_(Save Error)_",text:"_(Unable to save the file)_",type:'error'});});
+        }).fail(function(){if (editWindow.data('editorInstance') !== editInstance) return; swal({title:"_(Save Error)_",text:"_(Unable to save the file)_",type:'error'});});
       },
       "_(Cancel)_": function(){
+        dfm.window.removeData("editorInstance");
         dfm.window.dialog('close');
         dfm.window.dialog('destroy');
       }
