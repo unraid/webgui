@@ -1301,20 +1301,20 @@ function doActions(action, title) {
 }
 
 var activeUploadId = null;
+// Keep cancellation ownership in this document: sessionStorage is copied to opener-linked tabs.
+// The server's expiry cleanup reclaims transfers abandoned when a document is lost.
+var uploadCleanupIds = [];
 
 function pendingUploadIds() {
-  try { var ids = JSON.parse(sessionStorage.getItem('dfmUploadIds') || '[]'); return Array.isArray(ids) ? ids.filter(id => /^[a-f0-9]{48}$/.test(id)) : []; }
-  catch (e) { return []; }
+  return uploadCleanupIds.slice();
 }
 
 function rememberUploadId(id) {
-  try { var ids = pendingUploadIds(); if (!ids.includes(id)) ids.push(id); sessionStorage.setItem('dfmUploadIds',JSON.stringify(ids)); }
-  catch (e) {}
+  if (/^[a-f0-9]{48}$/.test(id) && !uploadCleanupIds.includes(id)) uploadCleanupIds.push(id);
 }
 
 function forgetUploadId(id) {
-  try { sessionStorage.setItem('dfmUploadIds',JSON.stringify(pendingUploadIds().filter(value => value !== id))); }
-  catch (e) {}
+  uploadCleanupIds = uploadCleanupIds.filter(value => value !== id);
 }
 
 function cancelUploadId(id) {
