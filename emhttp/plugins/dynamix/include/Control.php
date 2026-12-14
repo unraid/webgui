@@ -105,6 +105,15 @@ function upload_state_file($state) {
     && same_upload_inode($stat,$state) ? $file : '';
 }
 
+function upload_work_absent($state) {
+  $part = (string)($state['part'] ?? '');
+  if (!preg_match('/\A\.file-upload-[a-f0-9]{48}\z/D',$part)) return false;
+  $parent = open_upload_directory($state['workRoot'] ?? dirname((string)($state['file'] ?? '')),$state['workParent'] ?? $state['parent'] ?? []);
+  if (!$parent) return false;
+  $entries = @scandir($parent['path']);
+  return $entries !== false && !in_array($part,$entries,true);
+}
+
 function upload_utf8_prefix($value,$length) {
   $value = substr($value,0,max(0,$length));
   while ($value !== '' && preg_match('//u',$value) !== 1) $value = substr($value,0,-1);
@@ -214,7 +223,7 @@ function remove_upload_state($handle,$path,$file='',$status='cleanup') {
     }
   }
   $work = is_array($state ?? null) && isset($state['part']) ? upload_work_directory($state) : false;
-  if ($status !== 'success' && is_array($state ?? null) && isset($state['part']) && !$work) {
+  if ($status !== 'success' && is_array($state ?? null) && isset($state['part']) && !$work && !upload_work_absent($state)) {
     if (is_resource($handle)) {flock($handle,LOCK_UN); fclose($handle);}
     return false;
   }
