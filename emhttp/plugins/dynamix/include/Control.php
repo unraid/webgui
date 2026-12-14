@@ -105,13 +105,27 @@ function upload_state_file($state) {
     && same_upload_inode($stat,$state) ? $file : '';
 }
 
+function upload_utf8_prefix($value,$length) {
+  $value = substr($value,0,max(0,$length));
+  while ($value !== '' && preg_match('//u',$value) !== 1) $value = substr($value,0,-1);
+  return $value;
+}
+
+function upload_numbered_name($name,$number) {
+  if ($number === 0) return $name;
+  $info = pathinfo($name);
+  $suffix = ' ('.$number.')';
+  $extension = isset($info['extension']) ? '.'.$info['extension'] : '';
+  $extension = upload_utf8_prefix($extension,255-strlen($suffix));
+  return upload_utf8_prefix($info['filename'],255-strlen($suffix)-strlen($extension)).$suffix.$extension;
+}
+
 function publish_upload_file($state,$handle) {
   $work = upload_work_directory($state);
   $source = upload_state_file($state);
   if (!$work || !$source || !same_upload_inode(fstat($handle),$state)) return false;
-  $info = pathinfo(basename($state['file']));
   for ($n=0;$n<10000;$n++) {
-    $name = $n === 0 ? basename($state['file']) : $info['filename'].' ('.$n.')'.(isset($info['extension']) ? '.'.$info['extension'] : '');
+    $name = upload_numbered_name(basename($state['file']),$n);
     $target = $work['parent'].'/'.$name;
     clearstatcache(true,$target);
     if (@lstat($target) !== false) continue;
