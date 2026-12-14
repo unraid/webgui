@@ -98,6 +98,13 @@ jobs:
           [ -n "$runtime_tag" ] || { echo "No stable preview runtime for $BASE_BRANCH" >&2; exit 1; }
           BASE_SHA=$(git rev-parse "$runtime_tag^{commit}")
           echo "Preview runtime baseline: $runtime_tag ($BASE_SHA)"
+          # Keep shared file-manager dialogs with their selected caller.
+          dialogs=emhttp/plugins/dynamix/include/Templates.php
+          if grep -Fxq emhttp/plugins/dynamix/Browse.page changed_files.txt &&
+             ! git diff --quiet "$BASE_SHA" HEAD -- "$dialogs"; then
+            printf '%s\n' "$dialogs" >> changed_files.txt
+          fi
+          LC_ALL=C sort -u changed_files.txt -o changed_files.txt
           # Payload layout:
           #   build/pr.patch          unified diff of all changed TEXT files (system-relative paths)
           #   build/binary/<path>     whole copies of changed BINARY files (cannot be diffed)
