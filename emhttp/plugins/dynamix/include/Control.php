@@ -77,6 +77,8 @@ function active_upload_work_path($path) {
 }
 
 function upload_descriptor_path($handle) {
+  // Descriptor numbers are reused; cached child paths can still name a previous directory.
+  clearstatcache(true);
   $stat = is_resource($handle) ? fstat($handle) : false;
   if (!$stat) return false;
   foreach (glob('/proc/'.getmypid().'/fd/*') ?: [] as $path) {
