@@ -945,7 +945,8 @@ case 'vm-template-remove':
 	break;
 
 case 'vm-template-import':
-	$template = $request['template'];
+	$template = isset($request['template_json']) && is_string($request['template_json'])
+		? json_decode($request['template_json'],true) : ($request['template'] ?? null);
 	$name = $request['name'];
 	$replace = $request['replace'];
 	$templateslocation = "/boot/config/plugins/dynamix.vm.manager/savedtemplates.json";
