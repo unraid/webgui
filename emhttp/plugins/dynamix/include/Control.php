@@ -63,7 +63,7 @@ function active_upload_work_path($path) {
     $handle = @fopen(upload_state_path($id),'r');
     if (!$handle) continue;
     if (!flock($handle,LOCK_SH | LOCK_NB)) {fclose($handle); return true;}
-    $state = json_decode(stream_get_contents($handle),true);
+    $state = read_upload_state($handle);
     flock($handle,LOCK_UN); fclose($handle);
     $entry = substr($path,0,$offset+strlen($id));
     if (is_array($state) && ($state['part'] ?? '') === '.file-upload-'.$id
@@ -266,27 +266,44 @@ function open_upload_state($uploadId,$nonBlocking=false) {
     return [false,false,$path];
   }
   rewind($handle);
-  $state = json_decode(stream_get_contents($handle),true);
+  $state = read_upload_state($handle);
   return [is_array($state) ? $state : false,$handle,$path];
+}
+
+function read_upload_state($handle) {
+  rewind($handle);
+  $state = false;
+  foreach (explode("\n",stream_get_contents($handle)) as $line) {
+    $record = json_decode($line,true);
+    if (is_array($record)) $state = $record;
+  }
+  return $state;
 }
 
 function write_upload_state($handle,$state) {
   $encoded = json_encode($state);
-  if ($encoded === false || !is_resource($handle) || !rewind($handle)) return false;
+  if ($encoded === false || !is_resource($handle) || fseek($handle,0,SEEK_END) !== 0) return false;
+  $previousEnd = ftell($handle);
+  if ($previousEnd === false) return false;
+  $encoded = ($previousEnd > 0 ? "\n" : '').$encoded."\n";
   $length = strlen($encoded);
   $written = 0;
   while ($written < $length) {
     $count = @fwrite($handle,substr($encoded,$written));
-    if ($count === false || $count === 0) return false;
+    if ($count === false || $count === 0) break;
     $written += $count;
   }
-  return @ftruncate($handle,$length) && @fflush($handle);
+  if ($written === $length && @fflush($handle)) return true;
+  // Leave the preceding complete record intact when an update cannot finish.
+  @ftruncate($handle,$previousEnd);
+  @fflush($handle);
+  return false;
 }
 
 function remove_upload_state($handle,$path,$file='',$status='cleanup') {
   if (is_resource($handle)) {
     rewind($handle);
-    $state = json_decode(stream_get_contents($handle),true);
+    $state = read_upload_state($handle);
     if (is_array($state)) {
       $state['status'] = $status === 'deleted' ? 'cleanup' : $status;
       if (!write_upload_state($handle,$state)) {
@@ -400,12 +417,20 @@ case 'upload':
     $entry = $partial = '';
     $ownedDirectory = $ownedFile = null;
     $handle = false;
-    $failInitialization = function($error) use (&$handle,&$partial,&$entry,&$ownedDirectory,&$ownedFile,$stateHandle,$statePath) {
+    $state = null;
+    $failInitialization = function($error) use (&$handle,&$state,&$ownedDirectory,&$ownedFile,$stateHandle,$statePath) {
       if (is_resource($handle)) fclose($handle);
-      if ($ownedFile && same_upload_inode(@lstat($partial),$ownedFile)) @unlink($partial);
-      if ($ownedDirectory && same_upload_inode(@lstat($entry),$ownedDirectory)) @rmdir($entry);
-      if (same_upload_inode(@lstat($statePath),fstat($stateHandle))) @unlink($statePath);
-      flock($stateHandle,LOCK_UN); fclose($stateHandle);
+      if (is_array($state)) {
+        if ($ownedDirectory) $state['directory'] = ['dev'=>(int)$ownedDirectory['dev'],'ino'=>(int)$ownedDirectory['ino']];
+        if ($ownedFile) { $state['dev'] = (int)$ownedFile['dev']; $state['ino'] = (int)$ownedFile['ino']; }
+        $state['status'] = 'cleanup';
+        if (write_upload_state($stateHandle,$state)) {
+          remove_upload_state($stateHandle,$statePath,upload_state_file($state));
+        } else {flock($stateHandle,LOCK_UN); fclose($stateHandle);}
+      } else {
+        if (same_upload_inode(@lstat($statePath),fstat($stateHandle))) @unlink($statePath);
+        flock($stateHandle,LOCK_UN); fclose($stateHandle);
+      }
       die($error);
     };
     $parent = open_upload_directory(dirname($file));
@@ -414,23 +439,28 @@ case 'upload':
     $workRoot = upload_mount_root(dirname($file));
     $workParent = $workRoot ? open_upload_directory($workRoot) : false;
     if (!$workParent) $failInitialization('error:create');
+    $state = ['status'=>'preparing','file'=>$file,'part'=>$part,
+      'parent'=>['dev'=>(int)$parent['stat']['dev'],'ino'=>(int)$parent['stat']['ino']],
+      'workRoot'=>$workRoot,'workParent'=>['dev'=>(int)$workParent['stat']['dev'],'ino'=>(int)$workParent['stat']['ino']],
+      'session'=>$sessionKey,'total'=>$total];
+    if (!write_upload_state($stateHandle,$state)) $failInitialization('error:state');
     $entry = $workParent['path'].'/'.$part;
     if (!@mkdir($entry,0700)) $failInitialization('error:create');
     $ownedDirectory = @lstat($entry);
+    $state['directory'] = ['dev'=>(int)$ownedDirectory['dev'],'ino'=>(int)$ownedDirectory['ino']];
+    if (!write_upload_state($stateHandle,$state)) $failInitialization('error:state');
     $work = open_upload_directory($entry);
     if (!$work) $failInitialization('error:create');
     $partial = $work['path'].'/data';
     $handle = @fopen($partial,'x+b');
     if (!$handle) $failInitialization('error:create');
     $ownedFile = fstat($handle);
+    $state['dev'] = (int)$ownedFile['dev']; $state['ino'] = (int)$ownedFile['ino'];
+    if (!write_upload_state($stateHandle,$state)) $failInitialization('error:state');
     $descriptor = upload_descriptor_path($handle);
     if (!$descriptor || (!@chmod($descriptor,0600) && !upload_uses_mount_permissions($descriptor))) $failInitialization('error:create');
     $stat = fstat($handle);
-    $state = ['status'=>'pending','file'=>$file,'part'=>$part,
-      'parent'=>['dev'=>(int)$parent['stat']['dev'],'ino'=>(int)$parent['stat']['ino']],
-      'workRoot'=>$workRoot,'workParent'=>['dev'=>(int)$workParent['stat']['dev'],'ino'=>(int)$workParent['stat']['ino']],
-      'directory'=>['dev'=>(int)$work['stat']['dev'],'ino'=>(int)$work['stat']['ino']],
-      'session'=>$sessionKey,'total'=>$total,'dev'=>(int)$stat['dev'],'ino'=>(int)$stat['ino']];
+    $state['status'] = 'pending';
     if (!write_upload_state($stateHandle,$state)) $failInitialization('error:state');
   } else {
     [$state,$stateHandle,$statePath] = open_upload_state($uploadId);
