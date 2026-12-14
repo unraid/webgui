@@ -90,6 +90,12 @@ class Libvirt {
 
 	function create_disk_image($disk, $vmname='', $diskid=1) {
 		$arrReturn = [];
+		foreach (['image','new'] as $key) {
+			$path = $disk[$key] ?? '';
+			if (!is_string($path) || ($path !== '' && !vm_storage_path_allowed($path,true) && !vm_device_path_allowed($path,'block'))) {
+				return ['error'=>'Disk image contains an unsupported host path'];
+			}
+		}
 		if (!empty($disk['size'])) {
 			$disk['size'] = str_replace(["KB","MB","GB","TB","PB"], ["K","M","G","T","P"], strtoupper($disk['size']));
 		}
@@ -156,29 +162,14 @@ class Libvirt {
 					// 'new' is a folder and already exists, append vmname folder
 					$strImgFolder .= preg_replace('((^\.)|\/|(\.$))', '_', $vmname).'/';
 				}
-				// create folder if needed
-				if (!is_dir($strImgFolder)) {
-					#mkdir($strImgFolder, 0777, true);
-					my_mkdir($strImgFolder, 0777, true);
-					#chown($strImgFolder, 'nobody');
-					#chgrp($strImgFolder, 'users');
-				}
-				$this->set_folder_nodatacow($strImgFolder);
 				$strExt = ($disk['driver'] == 'raw') ? 'img' : $disk['driver'];
 				$strImgPath = $strImgFolder.'vdisk'.$diskid.'.'.$strExt;
 			} else {
 				// 'new' is a file
-				// create parent folder if needed
-				if (!is_dir($path_parts['dirname'])) {
-					#mkdir($path_parts['dirname'], 0777, true);
-					my_mkdir($path_parts['dirname'], 0777, true);
-					#chown($path_parts['dirname'], 'nobody');
-					#chgrp($path_parts['dirname'], 'users');
-				}
-				$this->set_folder_nodatacow($path_parts['dirname']);
 				$strExt = ($disk['driver'] == 'raw') ? 'img' : $disk['driver'];
 				$strImgPath = $path_parts['dirname'].'/vdisk'.$diskid.'.'.$strExt;
 			}
+			if (!vm_storage_path_allowed($strImgPath,true)) return ['error'=>'Disk image contains an unsupported host path'];
 			if (is_file($strImgPath)) {
 				$json_info = getDiskImageInfo($strImgPath);
 				$disk['driver'] = $json_info['format'];
@@ -186,18 +177,18 @@ class Libvirt {
 			} else {
 				$strImgRawLocationPath = $strImgPath;
 				if (!empty($disk['storage']) && !empty($disk['select']) && $disk['select'] == 'auto' && $disk['storage'] != "default") $disk['select'] = $disk['storage'];
-				if (!empty($disk['select']) && (!in_array($disk['select'], ['auto', 'manual'])) && (is_dir('/mnt/'.$disk['select']))) {
-					// Force qemu disk creation to happen directly on either cache/disk1/disk2 ect based on dropdown selection
-					$strImgRawLocationPath = str_replace('/mnt/user/', '/mnt/'.$disk['select'].'/', $strImgPath);
-					// create folder if needed
-					$strImgRawLocationParent = dirname($strImgRawLocationPath);
-					if (!is_dir($strImgRawLocationParent)) {
-						#mkdir($strImgRawLocationParent, 0777, true);
-						my_mkdir($strImgRawLocationParent, 0777, true);
-						#chown($strImgRawLocationParent, 'nobody');
-						#chgrp($strImgRawLocationParent, 'users');
+				if (!empty($disk['select']) && !in_array($disk['select'],['auto','manual'])) {
+					$selectedRoot = '/mnt/'.$disk['select'];
+					$strImgRawLocationPath = str_replace('/mnt/user/',$selectedRoot.'/',$strImgPath);
+					if (!vm_storage_path_allowed($selectedRoot,true) || !vm_managed_path_allowed($strImgRawLocationPath,$selectedRoot)) {
+						return ['error'=>'Disk image destination is outside the selected storage'];
 					}
-					$this->set_folder_nodatacow($strImgRawLocationParent);
+				}
+				if (!vm_storage_path_allowed($strImgRawLocationPath,true)) return ['error'=>'Disk image contains an unsupported host path'];
+				if (file_exists($strImgRawLocationPath) || is_link($strImgRawLocationPath)) return ['error'=>'A disk image already exists at the selected destination'];
+				foreach (array_unique([dirname($strImgPath),dirname($strImgRawLocationPath)]) as $directory) {
+					if (!is_dir($directory)) my_mkdir($directory,0777,true);
+					$this->set_folder_nodatacow($directory);
 				}
 				$strLastLine = exec("qemu-img create -q -f ".escapeshellarg($disk['driver'])." ".escapeshellarg($strImgRawLocationPath)." ".escapeshellarg($disk['size'])." 2>&1", $output, $return_value);
 				if (is_file($strImgPath)) {
