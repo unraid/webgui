@@ -657,11 +657,8 @@ function makeConfig(opts) {
     value.prop("autocomplete","new-password");
     value.prop("type", "password");
   }
-  // Colour field: a Variable whose value is a #RRGGBB hex gets a native colour
-  // swatch beside the text box (synced both ways by the delegated handlers below).
-  // The text box stays — typing, pasting and an empty value keep working, and the
-  // swatch never changes the value unless clicked. Backwards-compatible: no new
-  // template attribute, and existing "#rrggbb" defaults upgrade for free.
+  // A Variable with a #RRGGBB value gets a colour swatch next to its text box.
+  // The swatch has no name, so only the text box is submitted.
   if (opts.Type == "Variable" && opts.Mask != "true" && /^#[0-9a-fA-F]{6}$/i.test(opts.Value || opts.Default)) {
     value.addClass("dockerColorText");
     var swatchVal = /^#[0-9a-fA-F]{6}$/i.test(opts.Value) ? opts.Value : opts.Default;
@@ -778,7 +775,7 @@ function editConfigPopup(num,disabled) {
 
   // Load existing config info
   var config = $("#ConfigNum"+num);
-  config.find("input, select").each(function(){
+  config.find("input[name], select[name]").each(function(){
     var name = $(this).attr("name").replace("conf", "").replace("[]", "");
     popup.find("*[name='"+name+"']").val($(this).val());
   });
