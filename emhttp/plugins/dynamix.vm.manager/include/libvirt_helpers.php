@@ -253,8 +253,19 @@ function vm_domain_xml_allowed($xml) {
 				if (!preg_match('#\A(/usr/share/(?:OVMF|edk2|qemu))/[A-Za-z0-9._/-]+\z#',$value,$match)
 					|| !vm_managed_path_allowed($value,$match[1])) return false;
 			}
-			if ($name === 'nvram' && !vm_storage_path_allowed($value,true)
-				&& !vm_managed_path_allowed($value,'/etc/libvirt/qemu/nvram')) return false;
+			if ($name === 'nvram') {
+				if ($node->hasAttribute('type') && $node->getAttribute('type') !== 'file') return false;
+				$source = null;
+				foreach ($node->childNodes as $child) if ($child instanceof DOMElement && $child->localName === 'source') {
+					if ($source !== null) return false;
+					$source = $child;
+				}
+				if ($source !== null) {
+					if ($node->getAttribute('type') !== 'file' || !$source->hasAttribute('file')) return false;
+					$value = $source->getAttribute('file');
+				}
+				if (!vm_storage_path_allowed($value,true) && !vm_managed_path_allowed($value,'/etc/libvirt/qemu/nvram')) return false;
+			}
 		}
 		if ($node->hasAttributes()) foreach ($node->attributes as $attribute) {
 			$attributeName = $attribute->localName;
@@ -277,7 +288,9 @@ function vm_domain_xml_allowed($xml) {
 			}
 			if ($attributeName === 'path' && !($name === 'binary' && $parentName === 'filesystem'
 				&& $value === '/usr/libexec/virtiofsd')) return false;
-			if ($attributeName === 'file' && !vm_storage_path_allowed($value,true)) return false;
+			if ($attributeName === 'file' && !vm_storage_path_allowed($value,true)
+				&& !($name === 'source' && $parentName === 'nvram' && $parent->getAttribute('type') === 'file'
+					&& vm_managed_path_allowed($value,'/etc/libvirt/qemu/nvram'))) return false;
 			if ($name === 'disk' && $attributeName === 'type' && !in_array($value,['file','block'],true)) return false;
 		}
 	}
