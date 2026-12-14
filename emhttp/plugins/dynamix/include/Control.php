@@ -420,6 +420,12 @@ case 'upload':
       remove_upload_state($stateHandle,$statePath,upload_state_file($state));
       die('error:permissions');
     }
+    $state['status'] = 'publish';
+    if (!write_upload_state($stateHandle,$state)) {
+      flock($handle,LOCK_UN); fclose($handle);
+      flock($stateHandle,LOCK_UN); fclose($stateHandle);
+      die('error:state');
+    }
     if (!publish_upload_file($state,$handle)) {
       flock($handle,LOCK_UN); fclose($handle);
       remove_upload_state($stateHandle,$statePath,upload_state_file($state));
@@ -428,10 +434,13 @@ case 'upload':
   }
   if (!$complete) @touch($statePath);
   flock($handle,LOCK_UN); fclose($handle);
+  $cleanupPending = false;
   if ($complete) {
-    if (!remove_upload_state($stateHandle,$statePath,'','success')) die('error:state');
+    $cleanupPending = !remove_upload_state($stateHandle,$statePath,'','success');
   } elseif (is_resource($stateHandle)) {flock($stateHandle,LOCK_UN); fclose($stateHandle);}
-  die(json_encode(['uploadId'=>$uploadId,'complete'=>$complete]));
+  $reply = ['uploadId'=>$uploadId,'complete'=>$complete];
+  if ($cleanupPending) $reply['cleanupPending'] = true;
+  die(json_encode($reply));
 case 'stop':
   $uploadId = (string)($_POST['uploadId'] ?? $_GET['uploadId'] ?? '');
   $sessionKey = upload_session_key();

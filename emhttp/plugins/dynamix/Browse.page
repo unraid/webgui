@@ -1284,7 +1284,7 @@ function stopUpload(file,error,errorType,uploadId,filePath) {
   dfm.running = false;
   loadList();
   if (error) {
-    var message = "_(File is removed)_";
+    var message = "_(The upload did not finish.)_";
     if (errorType === 'timeout') message += "<br><br>_(Upload timed out. Please check your network connection and try again.)_";
     else if (errorType === 'network') message += "<br><br>_(Network error occurred. Please check your connection and try again.)_";
     else if (errorType === 'read') message += "<br><br>_(Failed to read file. The file may have been removed or is inaccessible.)_";
@@ -1359,6 +1359,7 @@ function uploadFile(files,index,start,time,prefetchedBuffer,uploadId) {
     }
     uploadId = result.uploadId;
     if (result.complete) {
+      if (result.cleanupPending) $.post('/webGui/include/Control.php',{mode:'stop',uploadId:uploadId});
       if (index < files.length-1) uploadFile(files,index+1,0,time,null,null);
       else stopUpload(file.name, false, null);
       return;
