@@ -126,6 +126,15 @@ function vm_template_source_path($name) {
 		&& vm_storage_path_allowed($real,true) && realpath(dirname($name)) === dirname($real) ? $real : false;
 }
 
+function vm_template_payload_allowed($template) {
+	if (!is_array($template) || !isset($template['form'],$template['icon'])
+		|| !is_string($template['form']) || !in_array($template['form'],['Custom.form.php','XML_Expert.form.php'],true)
+		|| !is_string($template['icon']) || $template['icon'] === '' || basename($template['icon']) !== $template['icon']
+		|| preg_match('/[\x00-\x1f\x7f]/',$template['icon'])) return false;
+	if ($template['form'] === 'Custom.form.php' && (!isset($template['os']) || !is_string($template['os']) || $template['os'] === '')) return false;
+	return !isset($template['overrides']) || is_array($template['overrides']);
+}
+
 $readOnlyActions = ['domain-state','file-info','generate-mac','get-vm-icons','get-usb-devices','snap-list','snap-images','get_storage_fstype','virtio-win-iso-info'];
 if ($requestMethod !== 'POST' && !in_array($action,$readOnlyActions,true)) {
 	header('Allow: POST');
@@ -947,12 +956,16 @@ case 'vm-template-import':
 			$arrResponse = ['success' => false, 'error' => _('Invalid template file')];
 			break;
 		}
-		$template=json_decode(file_get_contents($source));
+		$template=json_decode(file_get_contents($source),true);
 		if ($template === null && json_last_error() !== JSON_ERROR_NONE) {
 			$arrResponse = ['success' => false, 'error' => _('Invalid template JSON')];
 			break;
 		}
 		$name = $source;
+	}
+	if (!vm_template_payload_allowed($template)) {
+		$arrResponse = ['success' => false, 'error' => _('Invalid template data')];
+		break;
 	}
 
 	$namepathinfo = pathinfo($name);
