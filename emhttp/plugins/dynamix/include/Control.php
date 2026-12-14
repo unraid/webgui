@@ -58,14 +58,16 @@ function same_upload_inode($left,$right) {
 }
 
 function active_upload_work_path($path) {
-  if (!preg_match_all('/(?:^|\/)\.file-upload-([a-f0-9]{48})(?=\/|$)/',$path,$matches,PREG_OFFSET_CAPTURE)) return false;
+  if (!preg_match_all('/(?:^|\/)\.file-upload-([a-f0-9]{48})(?=(?:-allocation)?(?:\/|$))/',$path,$matches,PREG_OFFSET_CAPTURE)) return false;
   foreach ($matches[1] as [$id,$offset]) {
     $handle = @fopen(upload_state_path($id),'r');
     if (!$handle) continue;
     if (!flock($handle,LOCK_SH | LOCK_NB)) {fclose($handle); return true;}
     $state = read_upload_state($handle);
     flock($handle,LOCK_UN); fclose($handle);
-    $entry = substr($path,0,$offset+strlen($id));
+    $end = $offset+strlen($id);
+    if (substr($path,$end,11) === '-allocation') $end += 11;
+    $entry = substr($path,0,$end);
     if (is_array($state) && ($state['part'] ?? '') === '.file-upload-'.$id
         && same_upload_inode(@lstat($entry),$state['directory'] ?? [])) return true;
     if (is_array($state) && ($state['publication']['part'] ?? '') === basename($entry)
@@ -113,7 +115,16 @@ function upload_mount_root($directory) {
     if (($mount === $directory || str_starts_with($directory,$mount.'/'))
         && str_starts_with($mount,$root) && strlen($mount) > strlen($root)) $root = $mount;
   }
-  return $root;
+  $stat = @stat($directory);
+  if (!$stat) return false;
+  $volumeRoot = $directory;
+  while ($volumeRoot !== $root && str_starts_with($volumeRoot,$root.'/')) {
+    $parent = dirname($volumeRoot);
+    $parentStat = @stat($parent);
+    if (!$parentStat || $parentStat['dev'] !== $stat['dev']) break;
+    $volumeRoot = $parent;
+  }
+  return $volumeRoot;
 }
 
 function upload_work_directory($state) {
@@ -187,12 +198,16 @@ function upload_publication_record($state) {
   return ['path'=>$path,'stat'=>$stat,'copy'=>$copy];
 }
 
-function write_upload_publication_record(&$state) {
+function write_upload_publication_record(&$state,$update=false) {
   $work = upload_work_directory($state);
   if (!$work) return false;
-  $handle = @fopen($work['path'].'/publication.json','x+b');
+  $path = $work['path'].'/publication.json';
+  $known = $update ? upload_publication_record($state) : false;
+  if ($update && !$known) return false;
+  $handle = @fopen($path,$update ? 'r+b' : 'x+b');
   if (!$handle) return false;
   $stat = fstat($handle);
+  if ($update && !same_upload_inode($stat,$known['stat'])) {fclose($handle); return false;}
   $state['publicationRecord'] = ['dev'=>(int)$stat['dev'],'ino'=>(int)$stat['ino']];
   $ok = write_upload_state($handle,['copy'=>$state['publication']]);
   fclose($handle);
@@ -202,7 +217,7 @@ function write_upload_publication_record(&$state) {
 function cleanup_upload_publication($state) {
   $copy = $state['publication'] ?? null;
   if (!$copy || ($copy['consumed'] ?? false) === true) return true;
-  if (!preg_match('/\A\.file-upload-[a-f0-9]{48}\z/D',(string)($copy['part'] ?? ''))) return false;
+  if (!preg_match('/\A\.file-upload-[a-f0-9]{48}(?:-allocation)?\z/D',(string)($copy['part'] ?? ''))) return false;
   $parent = open_upload_directory($copy['root'] ?? '',$copy['parent'] ?? []);
   if (!$parent) return false;
   $path = $parent['path'].'/'.$copy['part'];
@@ -225,7 +240,7 @@ function publish_upload_file(&$state,$handle,$stateHandle) {
   $copyHandle = false;
   // Creating the final copy through its share applies that share's placement policy.
   $userShare = preg_match('#\A/mnt/user0?/[^/]+/#',$state['file']) === 1;
-  if ($userShare || (int)$destination['stat']['dev'] !== (int)$publishedStat['dev']) {
+  if (($userShare && empty($state['allocatedAtTarget'])) || (int)$destination['stat']['dev'] !== (int)$publishedStat['dev']) {
     $state['publication'] = ['root'=>dirname($state['file']),'parent'=>$state['parent'],'part'=>$state['part']];
     if (!write_upload_state($stateHandle,$state)) return false;
     $source = $destination['path'].'/'.$state['part'];
@@ -269,6 +284,7 @@ function publish_upload_file(&$state,$handle,$stateHandle) {
   }
   if ($published && isset($state['publication'])) {
     $state['publication']['consumed'] = true;
+    write_upload_publication_record($state,true);
     write_upload_state($stateHandle,$state);
   }
   if ($copyHandle) fclose($copyHandle);
@@ -379,6 +395,8 @@ function remove_upload_state($handle,$path,$file='',$status='cleanup',$latestSta
     $state = $latestState ?? read_upload_state($handle);
     $publicationRecord = is_array($state) ? upload_publication_record($state) : false;
     if ($publicationRecord && !isset($state['publication']['dev'],$state['publication']['ino'])) $state['publication'] = $publicationRecord['copy'];
+    if ($publicationRecord && ($publicationRecord['copy']['consumed'] ?? false) === true
+        && same_upload_inode($state['publication'],$publicationRecord['copy'])) $state['publication']['consumed'] = true;
     if (is_array($state)) {
       $state['status'] = $status === 'deleted' ? 'cleanup' : $status;
       if (!write_upload_state($handle,$state)) {
@@ -553,15 +571,27 @@ case 'upload':
     if (!write_upload_state($stateHandle,$state)) $failInitialization('error:state');
     $work = open_upload_directory($entry);
     if (!$work) $failInitialization('error:create');
-    $partial = $work['path'].'/data';
+    if ($work['stat']['dev'] !== $parent['stat']['dev']) $failInitialization('error:create');
+    $state['publication'] = ['root'=>dirname($file),'parent'=>$state['parent'],'part'=>$part.'-allocation'];
+    if (!write_upload_state($stateHandle,$state)) $failInitialization('error:state');
+    $partial = $parent['path'].'/'.$state['publication']['part'];
     $handle = @fopen($partial,'x+b');
     if (!$handle) $failInitialization('error:create');
     $ownedFile = fstat($handle);
     $state['dev'] = (int)$ownedFile['dev']; $state['ino'] = (int)$ownedFile['ino'];
-    if (!write_upload_state($stateHandle,$state)) $failInitialization('error:state');
+    $state['publication']['dev'] = $state['dev']; $state['publication']['ino'] = $state['ino'];
+    $recordedAllocation = write_upload_publication_record($state);
+    $recordedState = write_upload_state($stateHandle,$state);
+    if (!$recordedAllocation || !$recordedState) $failInitialization('error:state');
     $descriptor = upload_descriptor_path($handle);
     if (!$descriptor || (!@chmod($descriptor,0600) && !upload_uses_mount_permissions($descriptor))) $failInitialization('error:create');
-    $stat = fstat($handle);
+    $data = $work['path'].'/data';
+    if (!@rename($partial,$data) || !same_upload_inode(@lstat($data),$ownedFile)) $failInitialization('error:create');
+    $state['publication']['consumed'] = true;
+    $recordedAllocation = write_upload_publication_record($state,true);
+    $recordedState = write_upload_state($stateHandle,$state);
+    if (!$recordedAllocation || !$recordedState) $failInitialization('error:state');
+    $state['allocatedAtTarget'] = true;
     $state['status'] = 'pending';
     if (!write_upload_state($stateHandle,$state)) $failInitialization('error:state');
   } else {
