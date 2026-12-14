@@ -1280,10 +1280,42 @@ function doActions(action, title) {
   setTimeout(function(){if (dfm.window.find('#dfm_target').length) dfm.window.find('#dfm_target').focus().click(); else $('.ui-dfm .ui-dialog-buttonset button:eq(0)').focus();});
 }
 
+var activeUploadId = null;
+
+function pendingUploadIds() {
+  try { var ids = JSON.parse(sessionStorage.getItem('dfmUploadIds') || '[]'); return Array.isArray(ids) ? ids.filter(id => /^[a-f0-9]{48}$/.test(id)) : []; }
+  catch (e) { return []; }
+}
+
+function rememberUploadId(id) {
+  try { var ids = pendingUploadIds(); if (!ids.includes(id)) ids.push(id); sessionStorage.setItem('dfmUploadIds',JSON.stringify(ids)); }
+  catch (e) {}
+}
+
+function forgetUploadId(id) {
+  try { sessionStorage.setItem('dfmUploadIds',JSON.stringify(pendingUploadIds().filter(value => value !== id))); }
+  catch (e) {}
+}
+
+function cancelUploadId(id) {
+  rememberUploadId(id);
+  $.post('/webGui/include/Control.php',{mode:'stop',uploadId:id},function(reply) {if (reply === 'stop') forgetUploadId(id);});
+}
+
+function retryUploadCleanup() {pendingUploadIds().filter(id => id !== activeUploadId).forEach(cancelUploadId);}
+window.addEventListener('online',retryUploadCleanup);
+window.addEventListener('pagehide',function() {
+  pendingUploadIds().forEach(function(id) {
+    navigator.sendBeacon('/webGui/include/Control.php',new URLSearchParams({mode:'stop',uploadId:id,csrf_token:'<?=$var['csrf_token']?>'}));
+  });
+});
+retryUploadCleanup();
+
 function stopUpload(file,error,errorType,uploadId,filePath) {
   window.onbeforeunload = null;
   currentXhr = null;
-  if (uploadId) $.post('/webGui/include/Control.php',{mode:'stop',uploadId:uploadId});
+  activeUploadId = null;
+  if (uploadId) cancelUploadId(uploadId);
   $('#dfm_uploadButton').val("_(Upload)_").prop('onclick',null).off('click').click(function(){$('#dfm_upload').click();});
   $('#dfm_uploadStatus').html('');
   $('#dfm_upload').val('');
@@ -1314,17 +1346,22 @@ function uploadFile(files,index,start,time,prefetchedBuffer,uploadId) {
   var file = files[index];
   var filePath = dir.replace(/\/+$/, '') + '/' + file.name;
   if (start === 0 && !uploadId) {
-    currentXhr = $.post('/webGui/include/Control.php',{mode:'upload-init',file:encodeURIComponent(filePath),total:file.size},function(reply) {
+    var random = new Uint8Array(24);
+    window.crypto.getRandomValues(random);
+    var initialId = Array.from(random,value => value.toString(16).padStart(2,'0')).join('');
+    activeUploadId = initialId;
+    rememberUploadId(initialId);
+    currentXhr = $.post('/webGui/include/Control.php',{mode:'upload-init',uploadId:initialId,file:encodeURIComponent(filePath),total:file.size},function(reply) {
       var result;
       try { result = typeof reply === 'string' ? JSON.parse(reply) : reply; } catch (e) { result = {}; }
-      if (!result || !result.uploadId) {
-        stopUpload(file.name,true,reply === 'error:target' ? 'target' : null);
+      if (!result || result.uploadId !== initialId) {
+        stopUpload(file.name,cancel !== 1,reply === 'error:target' ? 'target' : null,initialId);
       } else if (cancel === 1) {
         stopUpload(file.name,false,null,result.uploadId);
       } else {
         uploadFile(files,index,0,time,prefetchedBuffer,result.uploadId);
       }
-    }).fail(function(_xhr,status) {stopUpload(file.name,cancel !== 1 && status !== 'abort',status === 'abort' ? null : 'network');});
+    }).fail(function(_xhr,status) {stopUpload(file.name,cancel !== 1 && status !== 'abort',status === 'abort' ? null : 'network',initialId);});
     return;
   }
   var slice = 20971520; // 20MB chunks - no Base64 overhead, raw binary
@@ -1364,7 +1401,8 @@ function uploadFile(files,index,start,time,prefetchedBuffer,uploadId) {
     }
     uploadId = result.uploadId;
     if (result.complete) {
-      if (result.cleanupPending) $.post('/webGui/include/Control.php',{mode:'stop',uploadId:uploadId});
+      if (result.cleanupPending) cancelUploadId(uploadId);
+      else forgetUploadId(uploadId);
       if (index < files.length-1) uploadFile(files,index+1,0,time,null,null);
       else stopUpload(file.name, false, null);
       return;

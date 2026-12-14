@@ -238,6 +238,20 @@ function upload_session_key() {
   return $id !== '' ? hash('sha256',$id) : '';
 }
 
+function create_upload_state($uploadId) {
+  $path = upload_state_path($uploadId);
+  $handle = $path ? @fopen($path,'x+b') : false;
+  if (!$handle) return [false,$path];
+  if (!flock($handle,LOCK_EX)) {fclose($handle); return [false,$path];}
+  if (fstat($handle)['size'] !== 0) {flock($handle,LOCK_UN); fclose($handle); return [false,$path];}
+  $descriptor = upload_descriptor_path($handle);
+  if (!$descriptor || !@chmod($descriptor,0600)) {
+    flock($handle,LOCK_UN); fclose($handle); @unlink($path);
+    return [false,$path];
+  }
+  return [$handle,$path];
+}
+
 function open_upload_state($uploadId,$nonBlocking=false) {
   $path = upload_state_path($uploadId);
   $lock = LOCK_EX | ($nonBlocking ? LOCK_NB : 0);
@@ -273,7 +287,7 @@ function remove_upload_state($handle,$path,$file='',$status='cleanup') {
     rewind($handle);
     $state = json_decode(stream_get_contents($handle),true);
     if (is_array($state)) {
-      $state['status'] = $status;
+      $state['status'] = $status === 'deleted' ? 'cleanup' : $status;
       if (!write_upload_state($handle,$state)) {
         flock($handle,LOCK_UN); fclose($handle);
         return false;
@@ -295,6 +309,11 @@ function remove_upload_state($handle,$path,$file='',$status='cleanup') {
   if ($work && !@rmdir($work['entry'])) {
     if (is_resource($handle)) {flock($handle,LOCK_UN); fclose($handle);}
     return $status === 'success';
+  }
+  if ($status === 'deleted' && is_resource($handle)) {
+    $ok = write_upload_state($handle,['status'=>'deleted','session'=>$state['session'] ?? '']);
+    flock($handle,LOCK_UN); fclose($handle);
+    return $ok;
   }
   if ($path && !@unlink($path) && $status !== 'success' && file_exists($path)) {
     if (is_resource($handle)) {flock($handle,LOCK_UN); fclose($handle);}
@@ -342,7 +361,7 @@ case 'upload':
   $total = (int)($_POST['total'] ?? $_GET['total'] ?? 0);
   $sessionKey = upload_session_key();
   if (!$sessionKey || $start < 0) die('error:session');
-  if ($initializing && ($uploadId !== '' || $start !== 0 || $cancel !== 0)) die('error:state');
+  if ($initializing && (($uploadId !== '' && !upload_state_path($uploadId)) || $start !== 0 || $cancel !== 0)) die('error:state');
 
   if ($cancel === 1) {
     if ($uploadId === '') die('error:state');
@@ -354,43 +373,54 @@ case 'upload':
         if (is_resource($stateHandle)) {flock($stateHandle,LOCK_UN); fclose($stateHandle);}
         continue;
       }
-      if (!remove_upload_state($stateHandle,$statePath,upload_state_file($state))) die('error:cleanup');
+      if (!remove_upload_state($stateHandle,$statePath,upload_state_file($state),'deleted')) die('error:cleanup');
       break;
     }
     die('stop');
   }
 
-  $newUpload = $uploadId === '' && $start === 0;
+  $newUpload = $start === 0 && ($uploadId === '' || $initializing);
   if ($newUpload) {
     $file = valid_upload_target(rawurldecode($_POST['file'] ?? $_GET['file'] ?? ''));
     if (!$file || $total < 0) die('error:target');
+    if ($uploadId === '') $uploadId = bin2hex(random_bytes(24));
+    [$stateHandle,$statePath] = create_upload_state($uploadId);
+    if (!$stateHandle) {
+      [$existing,$existingHandle] = open_upload_state($uploadId);
+      $sameSession = $existing && hash_equals((string)($existing['session'] ?? ''),$sessionKey);
+      $cancelled = $sameSession && ($existing['status'] ?? '') === 'deleted';
+      $retry = $sameSession && ($existing['status'] ?? '') === 'pending'
+        && ($existing['file'] ?? '') === $file && ($existing['total'] ?? -1) === $total;
+      if (is_resource($existingHandle)) {flock($existingHandle,LOCK_UN); fclose($existingHandle);}
+      if ($cancelled) die('stop');
+      if ($initializing && $retry) die(json_encode(['uploadId'=>$uploadId,'complete'=>false]));
+      die('error:state');
+    }
+    $entry = $partial = '';
+    $handle = false;
+    $failInitialization = function($error) use (&$handle,&$partial,&$entry,$stateHandle,$statePath) {
+      if (is_resource($handle)) fclose($handle);
+      if ($partial !== '') @unlink($partial);
+      if ($entry !== '') @rmdir($entry);
+      flock($stateHandle,LOCK_UN); fclose($stateHandle); @unlink($statePath);
+      die($error);
+    };
     $parent = open_upload_directory(dirname($file));
-    if (!$parent) die('error:target');
-    $uploadId = bin2hex(random_bytes(24));
+    if (!$parent) $failInitialization('error:target');
     $part = '.file-upload-'.$uploadId;
     $workRoot = upload_mount_root(dirname($file));
     $workParent = $workRoot ? open_upload_directory($workRoot) : false;
-    if (!$workParent) die('error:create');
+    if (!$workParent) $failInitialization('error:create');
     $entry = $workParent['path'].'/'.$part;
-    if (!@mkdir($entry,0700)) die('error:create');
+    if (!@mkdir($entry,0700)) $failInitialization('error:create');
     $work = open_upload_directory($entry);
-    if (!$work) {@rmdir($entry); die('error:create');}
+    if (!$work) $failInitialization('error:create');
     $partial = $work['path'].'/data';
     $handle = @fopen($partial,'x+b');
-    if (!$handle) {@rmdir($entry); die('error:create');}
+    if (!$handle) $failInitialization('error:create');
     $descriptor = upload_descriptor_path($handle);
-    if (!$descriptor || (!@chmod($descriptor,0600) && !upload_uses_mount_permissions($descriptor))) {fclose($handle); @unlink($partial); @rmdir($entry); die('error:create');}
+    if (!$descriptor || (!@chmod($descriptor,0600) && !upload_uses_mount_permissions($descriptor))) $failInitialization('error:create');
     $stat = fstat($handle);
-    $statePath = upload_state_path($uploadId);
-    $stateHandle = @fopen($statePath,'x+b');
-    if (!$stateHandle) {fclose($handle); @unlink($partial); @rmdir($entry); die('error:state');}
-    $stateDescriptor = upload_descriptor_path($stateHandle);
-    if (!$stateDescriptor || !@chmod($stateDescriptor,0600)) {
-      fclose($handle); @unlink($partial); @rmdir($entry);
-      fclose($stateHandle); @unlink($statePath);
-      die('error:state');
-    }
-    flock($stateHandle,LOCK_EX);
     $state = ['status'=>'pending','file'=>$file,'part'=>$part,
       'parent'=>['dev'=>(int)$parent['stat']['dev'],'ino'=>(int)$parent['stat']['ino']],
       'workRoot'=>$workRoot,'workParent'=>['dev'=>(int)$workParent['stat']['dev'],'ino'=>(int)$workParent['stat']['ino']],
@@ -506,9 +536,23 @@ case 'upload':
 case 'stop':
   $uploadId = (string)($_POST['uploadId'] ?? $_GET['uploadId'] ?? '');
   $sessionKey = upload_session_key();
+  if (!$sessionKey || !upload_state_path($uploadId)) die('error:state');
   [$state,$stateHandle,$statePath] = open_upload_state($uploadId);
+  if (!is_resource($stateHandle)) {
+    [$stateHandle,$statePath] = create_upload_state($uploadId);
+    if (!$stateHandle) [$state,$stateHandle,$statePath] = open_upload_state($uploadId);
+  }
+  if (!$state && is_resource($stateHandle) && fstat($stateHandle)['size'] === 0) {
+    $ok = write_upload_state($stateHandle,['status'=>'deleted','session'=>$sessionKey]);
+    flock($stateHandle,LOCK_UN); fclose($stateHandle);
+    die($ok ? 'stop' : 'error:state');
+  }
+  if ($state && ($state['status'] ?? '') === 'deleted' && hash_equals((string)($state['session'] ?? ''),$sessionKey)) {
+    flock($stateHandle,LOCK_UN); fclose($stateHandle);
+    die('stop');
+  }
   if ($state && ($state['status'] ?? 'pending') !== 'success' && hash_equals((string)($state['session'] ?? ''),$sessionKey)) {
-    if (!remove_upload_state($stateHandle,$statePath,upload_state_file($state))) die('error:cleanup');
+    if (!remove_upload_state($stateHandle,$statePath,upload_state_file($state),'deleted')) die('error:cleanup');
   } elseif (is_resource($stateHandle)) {
     flock($stateHandle,LOCK_UN); fclose($stateHandle);
   }
