@@ -101,11 +101,24 @@ function close_upload_directories() {
   $GLOBALS['uploadDirectoryHandles'] = [];
 }
 
+function upload_mount_root($directory) {
+  $fallback = explode('/',$directory)[1] ?? '';
+  if (!in_array($fallback,['mnt','boot'],true)) return false;
+  $root = '/'.$fallback;
+  foreach (@file('/proc/self/mountinfo',FILE_IGNORE_NEW_LINES) ?: [] as $line) {
+    $fields = explode(' ',$line);
+    $mount = preg_replace_callback('/\\\\([0-7]{3})/',fn($match)=>chr(octdec($match[1])),$fields[4] ?? '');
+    if (($mount === $directory || str_starts_with($directory,$mount.'/'))
+        && str_starts_with($mount,$root) && strlen($mount) > strlen($root)) $root = $mount;
+  }
+  return $root;
+}
+
 function upload_work_directory($state) {
   $file = (string)($state['file'] ?? '');
   $part = (string)($state['part'] ?? '');
-  if (!preg_match('/\A\.file-upload-[a-f0-9]{48}\z/D',$part) || !valid_upload_target($file)) return false;
-  $parent = open_upload_directory(dirname($file),$state['parent'] ?? []);
+  if (!preg_match('/\A\.file-upload-[a-f0-9]{48}\z/D',$part)) return false;
+  $parent = open_upload_directory($state['workRoot'] ?? dirname($file),$state['workParent'] ?? $state['parent'] ?? []);
   if (!$parent) return false;
   $work = open_upload_directory($parent['path'].'/'.$part,$state['directory'] ?? []);
   return $work ? ['parent'=>$parent['path'],'entry'=>$parent['path'].'/'.$part,'path'=>$work['path']] : false;
@@ -144,19 +157,46 @@ function upload_numbered_name($name,$number) {
   return upload_utf8_prefix($info['filename'],255-strlen($suffix)-strlen($extension)).$suffix.$extension;
 }
 
+function upload_handle_hash($handle) {
+  $offset = ftell($handle);
+  if ($offset === false || !rewind($handle)) return false;
+  $hash = hash_init('sha256');
+  $bytes = hash_update_stream($hash,$handle);
+  $size = fstat($handle)['size'];
+  if (fseek($handle,$offset) !== 0 || $bytes !== $size) return false;
+  return hash_final($hash);
+}
+
 function publish_upload_file($state,$handle) {
   $work = upload_work_directory($state);
   $source = upload_state_file($state);
-  if (!$work || !$source || !same_upload_inode(fstat($handle),$state)) return false;
+  if (!$work || !$source || !same_upload_inode(fstat($handle),$state) || !valid_upload_target($state['file'])) return false;
+  $destination = open_upload_directory(dirname($state['file']),$state['parent'] ?? []);
+  if (!$destination) return false;
   for ($n=0;$n<10000;$n++) {
     $name = upload_numbered_name(basename($state['file']),$n);
-    $target = $work['parent'].'/'.$name;
+    $target = $destination['path'].'/'.$name;
     clearstatcache(true,$target);
     if (@lstat($target) !== false) continue;
     $output = [];
     exec('/bin/mv -Tn -- '.escapeshellarg($source).' '.escapeshellarg($target).' 2>&1',$output,$status);
     clearstatcache(true,$source); clearstatcache(true,$target);
-    if ($status === 0 && @lstat($source) === false && same_upload_inode(@lstat($target),$state)) return true;
+    if ($status === 0 && @lstat($source) === false) {
+      if (same_upload_inode(@lstat($target),$state)) return true;
+      $copy = @fopen($target,'rb');
+      $copyStat = $copy ? fstat($copy) : false;
+      $verified = $copyStat && ($copyStat['mode'] & 0170000) === 0100000
+        && same_upload_inode($copyStat,@lstat($target)) && $copyStat['size'] === fstat($handle)['size']
+        && (upload_metadata_matches($copy) || upload_uses_mount_permissions(upload_descriptor_path($copy)));
+      if ($verified) {
+        $originalHash = upload_handle_hash($handle);
+        $copyHash = upload_handle_hash($copy);
+        $verified = is_string($originalHash) && is_string($copyHash) && hash_equals($originalHash,$copyHash)
+          && same_upload_inode($copyStat,@lstat($target));
+      }
+      if ($copy) fclose($copy);
+      return $verified;
+    }
     if (@lstat($source) === false || @lstat($target) === false) return false;
   }
   return false;
@@ -170,18 +210,21 @@ function upload_uses_mount_permissions($descriptor) {
     && is_readable($descriptor) && is_writable($descriptor);
 }
 
+function upload_metadata_matches($handle) {
+  $stat = fstat($handle);
+  $owner = posix_getpwnam('nobody');
+  $group = posix_getgrnam('users');
+  return $stat && $owner && $group && (int)$stat['uid'] === (int)$owner['uid']
+    && (int)$stat['gid'] === (int)$group['gid'] && ($stat['mode'] & 0777) === 0666;
+}
+
 function finalize_upload_metadata($handle) {
   $descriptor = upload_descriptor_path($handle);
   if (!$descriptor) return false;
   @chown($descriptor,'nobody');
   @chgrp($descriptor,'users');
   @chmod($descriptor,0666);
-  $stat = fstat($handle);
-  $owner = posix_getpwnam('nobody');
-  $group = posix_getgrnam('users');
-  if ($stat && $owner && $group && (int)$stat['uid'] === (int)$owner['uid']
-      && (int)$stat['gid'] === (int)$group['gid'] && ($stat['mode'] & 0777) === 0666) return true;
-  return upload_uses_mount_permissions($descriptor);
+  return upload_metadata_matches($handle) || upload_uses_mount_permissions($descriptor);
 }
 
 function upload_state_path($uploadId) {
@@ -325,7 +368,10 @@ case 'upload':
     if (!$parent) die('error:target');
     $uploadId = bin2hex(random_bytes(24));
     $part = '.file-upload-'.$uploadId;
-    $entry = $parent['path'].'/'.$part;
+    $workRoot = upload_mount_root(dirname($file));
+    $workParent = $workRoot ? open_upload_directory($workRoot) : false;
+    if (!$workParent) die('error:create');
+    $entry = $workParent['path'].'/'.$part;
     if (!@mkdir($entry,0700)) die('error:create');
     $work = open_upload_directory($entry);
     if (!$work) {@rmdir($entry); die('error:create');}
@@ -347,6 +393,7 @@ case 'upload':
     flock($stateHandle,LOCK_EX);
     $state = ['status'=>'pending','file'=>$file,'part'=>$part,
       'parent'=>['dev'=>(int)$parent['stat']['dev'],'ino'=>(int)$parent['stat']['ino']],
+      'workRoot'=>$workRoot,'workParent'=>['dev'=>(int)$workParent['stat']['dev'],'ino'=>(int)$workParent['stat']['ino']],
       'directory'=>['dev'=>(int)$work['stat']['dev'],'ino'=>(int)$work['stat']['ino']],
       'session'=>$sessionKey,'total'=>$total,'dev'=>(int)$stat['dev'],'ino'=>(int)$stat['ino']];
     if (!write_upload_state($stateHandle,$state)) {
