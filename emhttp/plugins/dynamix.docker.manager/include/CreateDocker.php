@@ -613,6 +613,7 @@ function makeConfig(opts) {
     value.attr("onclick", "openFileBrowser(this,'/dev','/dev','',true,true);")
   } else if (opts.Type == "Variable" && opts.Default.split("|").length > 1) {
     var valueOpts = opts.Default.split("|");
+    if (opts.Value && valueOpts.indexOf(opts.Value) === -1) valueOpts.push(opts.Value);
     var newValue = "<select name='confValue[]' class='selectVariable' default='"+escapeConfig(valueOpts[0])+"'>";
     for (var i = 0; i < valueOpts.length; i++) {
       newValue += "<option value='"+escapeConfig(valueOpts[i])+"' "+(opts.Value == valueOpts[i] ? "selected" : "")+">"+escapeConfig(valueOpts[i])+"</option>";
