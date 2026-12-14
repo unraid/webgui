@@ -222,8 +222,9 @@ function vm_managed_path_allowed($path,$root) {
 }
 
 function vm_device_path_allowed($path,$type,$root='/dev') {
+	if (!vm_managed_path_allowed($path,$root)) return false;
 	$resolved = realpath($path);
-	return $resolved !== false && vm_managed_path_allowed($path,$root) && @filetype($resolved) === $type;
+	return $resolved !== false && @filetype($resolved) === $type;
 }
 
 function vm_domain_xml_allowed($xml) {
