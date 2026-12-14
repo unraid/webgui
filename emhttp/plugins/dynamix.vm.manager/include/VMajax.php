@@ -961,7 +961,7 @@ case 'vm-template-import':
 	if (is_file($templateslocation)){
 		$ut = json_decode(file_get_contents($templateslocation),true) ;
 		if (isset($ut[$template_name]) && $replace == "no"){
-			$arrResponse = ['success' => false, 'error' => _("Template exists")];
+			$arrResponse = ['success' => false, 'code' => 'template-exists', 'error' => _("Template exists")];
 		} else {
 			$ut[$template_name] = $template;
 			$error = file_put_contents($templateslocation,json_encode($ut,JSON_PRETTY_PRINT));;
