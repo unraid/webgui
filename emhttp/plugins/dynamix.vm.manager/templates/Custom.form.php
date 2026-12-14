@@ -235,6 +235,14 @@ if (isset($_POST['updatevm'])) {
 		exit;
 	}
 
+	$directoryMove = null;
+	$directoryMoved = false;
+	$restoreDirectory = static function () use (&$directoryMove,&$directoryMoved) {
+		if (!$directoryMoved) return true;
+		if (!rename($directoryMove['to'],$directoryMove['from'])) return false;
+		$directoryMoved = false;
+		return true;
+	};
 	// backup xml for existing domain in ram
 	if ($dom && empty($_POST['xmldesc'])) {
 		$oldName = $lv->domain_get_name($dom);
@@ -242,14 +250,13 @@ if (isset($_POST['updatevm'])) {
 		$oldDir = $domain_cfg['DOMAINDIR'].$oldName;
 		$newDir = $domain_cfg['DOMAINDIR'].$newName;
 		if ($oldName && $newName && is_dir($oldDir) && !is_dir($newDir)) {
-			// mv domain/vmname folder
-			if (rename($oldDir, $newDir)) {
-				// replace all disk paths in xml
-				foreach ($_POST['disk'] as &$arrDisk) {
-					if ($arrDisk['new']) $arrDisk['new'] = str_replace($oldDir, $newDir, $arrDisk['new']);
-					if ($arrDisk['image']) $arrDisk['image'] = str_replace($oldDir, $newDir, $arrDisk['image']);
-				}
+			$directoryMove = ['from'=>$oldDir,'to'=>$newDir];
+			// replace all disk paths in the proposed definition
+			foreach ($_POST['disk'] as &$arrDisk) {
+				if ($arrDisk['new']) $arrDisk['new'] = str_replace($oldDir, $newDir, $arrDisk['new']);
+				if ($arrDisk['image']) $arrDisk['image'] = str_replace($oldDir, $newDir, $arrDisk['image']);
 			}
+			unset($arrDisk);
 		}
 	}
 	$newuuid = $uuid;
@@ -269,6 +276,13 @@ if (isset($_POST['updatevm'])) {
 			echo json_encode(['error' => _('VM definition contains an unsupported host resource')]);
 			exit;
 		}
+		if ($directoryMove) {
+			if (!rename($directoryMove['from'],$directoryMove['to'])) {
+				echo json_encode(['error' => _('Unable to rename the VM folder')]);
+				exit;
+			}
+			$directoryMoved = true;
+		}
 		if (($error = create_vdisk($_POST)) === false) {
 			$xml = vm_updated_domain_xml($strXML,$_POST);
 			if ($debug) {
@@ -276,12 +290,15 @@ if (isset($_POST['updatevm'])) {
 				file_put_contents("/tmp/vmdebug_new",$xml);
 			}
 		} else {
+			if (!$restoreDirectory()) $error .= '. '._('Unable to restore the VM folder');
 			echo json_encode(['error' => $error]);
 			exit;
 		}
 	}
 	if (!vm_domain_xml_allowed($xml)) {
-		echo json_encode(['error' => _('VM definition contains an unsupported host resource')]);
+		$error = _('VM definition contains an unsupported host resource');
+		if (!$restoreDirectory()) $error .= '. '._('Unable to restore the VM folder');
+		echo json_encode(['error' => $error]);
 		exit;
 	}
 	// delete and create the VM
@@ -296,6 +313,7 @@ if (isset($_POST['updatevm'])) {
 	} else {
 		// Failure -- try to restore existing VM
 		$reply = ['error' => $lv->get_last_error()];
+		if (!$restoreDirectory()) $reply['error'] .= '. '._('Unable to restore the VM folder');
 		$old = $lv->domain_define($strXML);
 		if ($old) $lv->domain_set_autostart($old, $oldAutoStart);
 	}
