@@ -1314,8 +1314,7 @@ function uploadFile(files,index,start,time,prefetchedBuffer,uploadId) {
   var file = files[index];
   var filePath = dir.replace(/\/+$/, '') + '/' + file.name;
   if (start === 0 && !uploadId) {
-    currentXhr = null;
-    $.post('/webGui/include/Control.php',{mode:'upload-init',file:encodeURIComponent(filePath),total:file.size},function(reply) {
+    currentXhr = $.post('/webGui/include/Control.php',{mode:'upload-init',file:encodeURIComponent(filePath),total:file.size},function(reply) {
       var result;
       try { result = typeof reply === 'string' ? JSON.parse(reply) : reply; } catch (e) { result = {}; }
       if (!result || !result.uploadId) {
@@ -1325,7 +1324,7 @@ function uploadFile(files,index,start,time,prefetchedBuffer,uploadId) {
       } else {
         uploadFile(files,index,0,time,prefetchedBuffer,result.uploadId);
       }
-    }).fail(function() {stopUpload(file.name,cancel !== 1,'network');});
+    }).fail(function(_xhr,status) {stopUpload(file.name,cancel !== 1 && status !== 'abort',status === 'abort' ? null : 'network');});
     return;
   }
   var slice = 20971520; // 20MB chunks - no Base64 overhead, raw binary
