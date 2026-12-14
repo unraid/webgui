@@ -136,6 +136,64 @@ function vm_template_payload_allowed($template) {
 	return !isset($template['overrides']) || is_array($template['overrides']);
 }
 
+function vm_template_store_write($path,$encoded) {
+	$target = is_link($path) ? realpath($path) : $path;
+	if (!$target) return false;
+	$original = @stat($target);
+	$temp = dirname($target).'/.vm-templates-'.bin2hex(random_bytes(16));
+	$handle = @fopen($temp,'x+b');
+	if (!$handle) return false;
+	$owned = fstat($handle);
+	try {
+		$length = strlen($encoded);
+		$written = 0;
+		while ($written < $length) {
+			$count = @fwrite($handle,substr($encoded,$written));
+			if ($count === false || $count === 0) return false;
+			$written += $count;
+		}
+		if (!@fflush($handle) || fstat($handle)['size'] !== $length) return false;
+		if ($original && ($owned['uid'] !== $original['uid']) && !@chown($temp,$original['uid'])) return false;
+		if ($original && ($owned['gid'] !== $original['gid']) && !@chgrp($temp,$original['gid'])) return false;
+		if (!@chmod($temp,$original ? $original['mode'] & 0777 : 0666)) return false;
+		if (function_exists('fsync') && !@fsync($handle)) return false;
+		clearstatcache(true,$temp);
+		$checked = @lstat($temp);
+		if (!$checked || $checked['dev'] !== $owned['dev'] || $checked['ino'] !== $owned['ino']) return false;
+		return @rename($temp,$target);
+	} finally {
+		fclose($handle);
+		clearstatcache(true,$temp);
+		$checked = @lstat($temp);
+		if ($checked && $checked['dev'] === $owned['dev'] && $checked['ino'] === $owned['ino']) @unlink($temp);
+	}
+}
+
+function vm_template_store_update($path,$update) {
+	$error = ['success'=>false,'error'=>_('Template file write failed')];
+	$lock = @fopen($path.'.lock','c+b');
+	if (!$lock) return $error;
+	if (!@flock($lock,LOCK_EX)) {fclose($lock); return $error;}
+	try {
+		clearstatcache(true,$path);
+		$templates = [];
+		if (file_exists($path) || is_link($path)) {
+			$contents = @file_get_contents($path);
+			$templates = $contents === false ? null : json_decode($contents,true);
+			if (!is_array($templates) || json_encode($templates) === false) {
+				return ['success'=>false,'error'=>_('Invalid saved template data')];
+			}
+		}
+		$result = $update($templates);
+		if (($result['success'] ?? false) !== true) return $result;
+		$encoded = json_encode($templates,JSON_PRETTY_PRINT);
+		return $encoded !== false && vm_template_store_write($path,$encoded) ? $result : $error;
+	} finally {
+		flock($lock,LOCK_UN);
+		fclose($lock);
+	}
+}
+
 $readOnlyActions = ['domain-state','file-info','generate-mac','get-vm-icons','get-usb-devices','snap-list','snap-images','get_storage_fstype','virtio-win-iso-info'];
 if ($requestMethod !== 'POST' && !in_array($action,$readOnlyActions,true)) {
 	header('Allow: POST');
@@ -937,12 +995,14 @@ case 'virtio-win-iso-remove':
 case 'vm-template-remove':
 	$template = $request['template'];
 	$templateslocation = "/boot/config/plugins/dynamix.vm.manager/savedtemplates.json";
-	if (is_file($templateslocation)){
-		$ut = json_decode(file_get_contents($templateslocation),true) ;
-		unset($ut[$template]);
-		file_put_contents($templateslocation,json_encode($ut,JSON_PRETTY_PRINT));
+	if (!is_string($template)) {
+		$arrResponse = ['success'=>false,'error'=>_('Invalid template name')];
+		break;
 	}
-	$arrResponse = ['success' => true];
+	$arrResponse = vm_template_store_update($templateslocation,function(&$templates) use ($template) {
+		unset($templates[$template]);
+		return ['success'=>true];
+	});
 	break;
 
 case 'vm-template-import':
@@ -973,20 +1033,13 @@ case 'vm-template-import':
 	$namepathinfo = pathinfo($name);
 	$template_name = $namepathinfo['filename'];
 
-	if (is_file($templateslocation)){
-		$ut = json_decode(file_get_contents($templateslocation),true) ;
-		if (isset($ut[$template_name]) && $replace == "no"){
-			$arrResponse = ['success' => false, 'code' => 'template-exists', 'template_name' => $template_name, 'error' => _("Template exists")];
-		} else {
-			$ut[$template_name] = $template;
-			$encoded = json_encode($ut,JSON_PRETTY_PRINT);
-			$error = $encoded === false ? false : file_put_contents($templateslocation,$encoded);
-			if ($error !== false)  $arrResponse = ['success' => true];
-			else {
-				$arrResponse = ['success' => false, 'error' => _("Template file write failed")];
-			}
+	$arrResponse = vm_template_store_update($templateslocation,function(&$templates) use ($template_name,$template,$replace) {
+		if (isset($templates[$template_name]) && $replace === 'no') {
+			return ['success'=>false,'code'=>'template-exists','template_name'=>$template_name,'error'=>_('Template exists')];
 		}
-	}
+		$templates[$template_name] = $template;
+		return ['success'=>true];
+	});
 	break;
 
 default:
