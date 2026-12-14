@@ -20,7 +20,7 @@ LOCK="/var/lock/apcupsd"
 
 apcupsd_running(){
   sleep 0.1
-  [[ -f $APCPID ]]
+  [[ -s $APCPID ]] && pgrep -x -F "$APCPID" apcupsd >/dev/null
 }
 
 apcupsd_start(){
@@ -30,15 +30,17 @@ apcupsd_start(){
   if apcupsd_running; then
     REPLY="Already started"
   else
-    mkdir -p $(dirname $LOCK)
-    if /sbin/apcupsd; then
-      touch $LOCK
+    mkdir -p "$(dirname "$LOCK")"
+    if /sbin/apcupsd && apcupsd_running; then
+      touch "$LOCK"
       REPLY="Started"
     else
-      REPLY="Failed"
+      log "$DAEMON...  Failed."
+      return 1
     fi
   fi
   log "$DAEMON...  $REPLY."
+  return 0
 }
 
 apcupsd_stop(){
@@ -61,11 +63,12 @@ apcupsd_restart(){
   if apcupsd_running; then
     apcupsd_stop
     sleep 1
-    apcupsd_start
+    apcupsd_start || return $?
   else 
     REPLY="Not running"
     log "$DAEMON...  $REPLY."
   fi
+  return 0
 }
 
 apcupsd_status(){
@@ -79,13 +82,13 @@ apcupsd_status(){
 
 case "$1" in
 'start')
-  apcupsd_start
+  apcupsd_start || exit $?
   ;;
 'stop')
   apcupsd_stop
   ;;
 'restart')
-  apcupsd_restart
+  apcupsd_restart || exit $?
   ;;
 'status')
   apcupsd_status
