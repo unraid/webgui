@@ -304,6 +304,7 @@ function fileEdit(id) {
     return;
   }
   // file editor dialog
+  var saving = false;
   dfm.window.html($("#dfm_templateEditFile").html().dfm_build());
   delete window.dfm_file_source;
   dfm.window.dialog({
@@ -317,7 +318,17 @@ function fileEdit(id) {
     draggable: false,
     buttons: {
       "_(Save)_": function(){
+        if (saving) return;
+        saving = true;
         var editWindow = dfm.window;
+        var saveButton = editWindow.dialog('widget').find('.ui-dialog-buttonpane button').first();
+        saveButton.prop('disabled',true);
+        function saveFailed(message) {
+          if (editWindow.data('editorInstance') !== editInstance) return;
+          saving = false;
+          saveButton.prop('disabled',false);
+          swal({title:"_(Save Error)_",text:message,type:'error'});
+        }
         $.post('/webGui/include/Control.php',{mode:'save', file:encodeURIComponent(source), data:encodeURIComponent(editor.session.getValue())},function(result){
           if (editWindow.data('editorInstance') !== editInstance) return;
           if (result && result.success === true) {
@@ -325,9 +336,9 @@ function fileEdit(id) {
             editWindow.dialog('destroy');
             setTimeout(loadList,100);
           } else {
-            swal({title:"_(Save Error)_",text:(result && result.error) || "_(Unable to save the file)_",type:'error'});
+            saveFailed((result && result.error) || "_(Unable to save the file)_");
           }
-        }).fail(function(){if (editWindow.data('editorInstance') !== editInstance) return; swal({title:"_(Save Error)_",text:"_(Unable to save the file)_",type:'error'});});
+        }).fail(function(){saveFailed("_(Unable to save the file)_");});
       },
       "_(Cancel)_": function(){
         dfm.window.removeData("editorInstance");
