@@ -313,10 +313,11 @@ function remove_upload_state($handle,$path,$file='',$status='cleanup') {
     }
   }
   $work = is_array($state ?? null) && isset($state['part']) ? upload_work_directory($state) : false;
-  if ($status !== 'success' && is_array($state ?? null) && isset($state['part']) && !$work && !upload_work_absent($state)) {
+  if (is_array($state ?? null) && isset($state['part']) && !$work && !upload_work_absent($state)) {
     if (is_resource($handle)) {flock($handle,LOCK_UN); fclose($handle);}
     return false;
   }
+  if ($status === 'success' && !$file && is_array($state ?? null)) $file = upload_state_file($state);
   if ($file && !@unlink($file)) {
     $entries = @scandir(dirname($file));
     if ($entries === false || in_array(basename($file),$entries,true)) {
@@ -326,14 +327,14 @@ function remove_upload_state($handle,$path,$file='',$status='cleanup') {
   }
   if ($work && !@rmdir($work['entry'])) {
     if (is_resource($handle)) {flock($handle,LOCK_UN); fclose($handle);}
-    return $status === 'success';
+    return false;
   }
   if ($status === 'deleted' && is_resource($handle)) {
     $ok = write_upload_state($handle,['status'=>'deleted','session'=>$state['session'] ?? '']);
     flock($handle,LOCK_UN); fclose($handle);
     return $ok;
   }
-  if ($path && !@unlink($path) && $status !== 'success' && file_exists($path)) {
+  if ($path && !@unlink($path) && file_exists($path)) {
     if (is_resource($handle)) {flock($handle,LOCK_UN); fclose($handle);}
     return false;
   }
@@ -582,7 +583,7 @@ case 'stop':
     flock($stateHandle,LOCK_UN); fclose($stateHandle);
     die('stop');
   }
-  if ($state && ($state['status'] ?? 'pending') !== 'success' && hash_equals((string)($state['session'] ?? ''),$sessionKey)) {
+  if ($state && hash_equals((string)($state['session'] ?? ''),$sessionKey)) {
     if (!remove_upload_state($stateHandle,$statePath,upload_state_file($state),'deleted')) die('error:cleanup');
   } elseif (is_resource($stateHandle)) {
     flock($stateHandle,LOCK_UN); fclose($stateHandle);
