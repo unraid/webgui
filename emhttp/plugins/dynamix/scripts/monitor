@@ -450,7 +450,8 @@ if ($var['mdResyncPos']) {
 } else {
 	if ($last) {
 		/* The history is only updated while the Main page is open, so it may not have this operation yet. */
-		if (last_parity_log()[0] != $var['sbSynced2']) {
+		$logged = date('Y-m-d H:i:s', (int)last_parity_log()[0]);
+		if ($logged != date('Y-m-d H:i:s', (int)$var['sbSynced2'])) {
 			list($duration, $speed, $status, $error, $action, $size) = last_parity_check();
 		} else {
 			list($date, $duration, $speed, $status, $error, $action, $size) = last_parity_log();
