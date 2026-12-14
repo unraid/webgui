@@ -170,16 +170,6 @@ function upload_numbered_name($name,$number) {
   return upload_utf8_prefix($info['filename'],255-strlen($suffix)-strlen($extension)).$suffix.$extension;
 }
 
-function upload_handle_hash($handle) {
-  $offset = ftell($handle);
-  if ($offset === false || !rewind($handle)) return false;
-  $hash = hash_init('sha256');
-  $bytes = hash_update_stream($hash,$handle);
-  $size = fstat($handle)['size'];
-  if (fseek($handle,$offset) !== 0 || $bytes !== $size) return false;
-  return hash_final($hash);
-}
-
 function upload_publication_record($state) {
   $work = upload_work_directory($state);
   if (!$work || !isset($state['publication'])) return false;
@@ -237,36 +227,9 @@ function publish_upload_file(&$state,$handle,$stateHandle) {
   $destination = open_upload_directory(dirname($state['file']),$state['parent'] ?? []);
   if (!$destination) return false;
   $publishedStat = fstat($handle);
-  $copyHandle = false;
-  // Creating the final copy through its share applies that share's placement policy.
-  $userShare = preg_match('#\A/mnt/user0?/[^/]+/#',$state['file']) === 1;
-  if (($userShare && empty($state['allocatedAtTarget'])) || (int)$destination['stat']['dev'] !== (int)$publishedStat['dev']) {
-    $state['publication'] = ['root'=>dirname($state['file']),'parent'=>$state['parent'],'part'=>$state['part']];
-    if (!write_upload_state($stateHandle,$state)) return false;
-    $source = $destination['path'].'/'.$state['part'];
-    $copyHandle = @fopen($source,'x+b');
-    if (!$copyHandle) return false;
-    $publishedStat = fstat($copyHandle);
-    $state['publication']['dev'] = (int)$publishedStat['dev'];
-    $state['publication']['ino'] = (int)$publishedStat['ino'];
-    $recordedCopy = write_upload_publication_record($state);
-    $recordedState = write_upload_state($stateHandle,$state);
-    if (!$recordedCopy || !$recordedState) {
-      cleanup_upload_publication($state);
-      fclose($copyHandle);
-      return false;
-    }
-    $ok = rewind($handle)
-      && stream_copy_to_stream($handle,$copyHandle) === fstat($handle)['size']
-      && @fflush($copyHandle) && finalize_upload_metadata($copyHandle);
-    if ($ok) {
-      $originalHash = upload_handle_hash($handle);
-      $copyHash = upload_handle_hash($copyHandle);
-      $ok = is_string($originalHash) && is_string($copyHash) && hash_equals($originalHash,$copyHash)
-        && same_upload_inode(@lstat($source),$publishedStat);
-    }
-    if (!$ok) {fclose($copyHandle); return false;}
-  }
+  // Initialization placed this inode through the destination's allocation policy.
+  // Finalization must remain a same-filesystem rename, independent of file size.
+  if (empty($state['allocatedAtTarget']) || $destination['stat']['dev'] !== $publishedStat['dev']) return false;
   $published = false;
   for ($n=0;$n<10000;$n++) {
     $name = upload_numbered_name(basename($state['file']),$n);
@@ -274,7 +237,7 @@ function publish_upload_file(&$state,$handle,$stateHandle) {
     clearstatcache(true,$target);
     if (@lstat($target) !== false) continue;
     $output = [];
-    exec('/bin/mv -Tn -- '.escapeshellarg($source).' '.escapeshellarg($target).' 2>&1',$output,$status);
+    exec('/bin/mv --no-copy -Tn -- '.escapeshellarg($source).' '.escapeshellarg($target).' 2>&1',$output,$status);
     clearstatcache(true,$source); clearstatcache(true,$target);
     if ($status === 0 && @lstat($source) === false) {
       $published = same_upload_inode(@lstat($target),$publishedStat);
@@ -287,7 +250,6 @@ function publish_upload_file(&$state,$handle,$stateHandle) {
     write_upload_publication_record($state,true);
     write_upload_state($stateHandle,$state);
   }
-  if ($copyHandle) fclose($copyHandle);
   return $published;
 }
 
@@ -539,6 +501,7 @@ case 'upload':
     $handle = false;
     $state = null;
     $failInitialization = function($error) use (&$handle,&$state,&$ownedDirectory,&$ownedFile,$stateHandle,$statePath) {
+      if (is_array($state) && isset($state['publication']) && empty($state['publication']['consumed'])) cleanup_upload_publication($state);
       if (is_resource($handle)) fclose($handle);
       if (is_array($state)) {
         if ($ownedDirectory) $state['directory'] = ['dev'=>(int)$ownedDirectory['dev'],'ino'=>(int)$ownedDirectory['ino']];
@@ -599,6 +562,10 @@ case 'upload':
     if (!$state || ($state['status'] ?? 'pending') !== 'pending' || !hash_equals((string)($state['session'] ?? ''),$sessionKey)) {
       if (is_resource($stateHandle)) {flock($stateHandle,LOCK_UN); fclose($stateHandle);}
       die('error:state');
+    }
+    if (empty($state['allocatedAtTarget'])) {
+      remove_upload_state($stateHandle,$statePath,upload_state_file($state),'deleted');
+      die('error:restart');
     }
     $file = upload_state_file($state);
     if ($total > 0 && (int)($state['total'] ?? 0) !== $total) {
