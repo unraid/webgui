@@ -36,6 +36,7 @@ function my_age($time) {
 }
 
 function validname($name) {
+  if (preg_match('/(?:^|\/)\.file-upload-[a-f0-9]{48}(?:\/|$)/',(string)$name)) return '';
   $path = realpath(dirname($name));
   return in_array(explode('/',$path)[1]??'',['mnt','boot']) ? $path.'/'.basename($name) : '';
 }
@@ -51,12 +52,76 @@ function valid_upload_target($name) {
     && preg_match('/\\A[^\x00-\x1F\x7F\\/\\\\]+\\z/uD',$base) === 1 ? $file : '';
 }
 
-function upload_state_file($state) {
+function same_upload_inode($left,$right) {
+  return is_array($left) && is_array($right) && isset($left['dev'],$left['ino'],$right['dev'],$right['ino'])
+    && (int)$left['dev'] === (int)$right['dev'] && (int)$left['ino'] === (int)$right['ino'];
+}
+
+function upload_descriptor_path($handle) {
+  $stat = is_resource($handle) ? fstat($handle) : false;
+  if (!$stat) return false;
+  foreach (glob('/proc/'.getmypid().'/fd/*') ?: [] as $path) {
+    clearstatcache(true,$path);
+    if (same_upload_inode($stat,@stat($path))) return $path;
+  }
+  return false;
+}
+
+function open_upload_directory($directory,$expected=null) {
+  clearstatcache(true,$directory);
+  $checked = @lstat($directory);
+  if (!$checked || ($checked['mode'] & 0170000) !== 0040000
+      || ($expected !== null && !same_upload_inode($checked,$expected))) return false;
+  $handle = @fopen($directory,'r');
+  if (!$handle || !same_upload_inode($checked,fstat($handle)) || !($path = upload_descriptor_path($handle))) {
+    if (is_resource($handle)) fclose($handle);
+    return false;
+  }
+  $GLOBALS['uploadDirectoryHandles'][] = $handle;
+  return ['path'=>$path,'stat'=>fstat($handle)];
+}
+
+function close_upload_directories() {
+  foreach ($GLOBALS['uploadDirectoryHandles'] ?? [] as $handle) if (is_resource($handle)) fclose($handle);
+  $GLOBALS['uploadDirectoryHandles'] = [];
+}
+
+function upload_work_directory($state) {
   $file = (string)($state['file'] ?? '');
+  $part = (string)($state['part'] ?? '');
+  if (!preg_match('/\A\.file-upload-[a-f0-9]{48}\z/D',$part) || !valid_upload_target($file)) return false;
+  $parent = open_upload_directory(dirname($file),$state['parent'] ?? []);
+  if (!$parent) return false;
+  $work = open_upload_directory($parent['path'].'/'.$part,$state['directory'] ?? []);
+  return $work ? ['parent'=>$parent['path'],'entry'=>$parent['path'].'/'.$part,'path'=>$work['path']] : false;
+}
+
+function upload_state_file($state) {
+  $work = upload_work_directory($state);
+  if (!$work) return '';
+  $file = $work['path'].'/data';
   $stat = @lstat($file);
-  return valid_upload_target($file) && $stat && !is_link($file)
-    && (int)$stat['dev'] === (int)($state['dev'] ?? -1)
-    && (int)$stat['ino'] === (int)($state['ino'] ?? -1) ? $file : '';
+  return $stat && ($stat['mode'] & 0170000) === 0100000
+    && same_upload_inode($stat,$state) ? $file : '';
+}
+
+function publish_upload_file($state,$handle) {
+  $work = upload_work_directory($state);
+  $source = upload_state_file($state);
+  if (!$work || !$source || !same_upload_inode(fstat($handle),$state)) return false;
+  $info = pathinfo(basename($state['file']));
+  for ($n=0;$n<10000;$n++) {
+    $name = $n === 0 ? basename($state['file']) : $info['filename'].' ('.$n.')'.(isset($info['extension']) ? '.'.$info['extension'] : '');
+    $target = $work['parent'].'/'.$name;
+    clearstatcache(true,$target);
+    if (@lstat($target) !== false) continue;
+    $output = [];
+    exec('/bin/mv -Tn -- '.escapeshellarg($source).' '.escapeshellarg($target).' 2>&1',$output,$status);
+    clearstatcache(true,$source); clearstatcache(true,$target);
+    if ($status === 0 && @lstat($source) === false && same_upload_inode(@lstat($target),$state)) return true;
+    if (@lstat($source) === false || @lstat($target) === false) return false;
+  }
+  return false;
 }
 
 function upload_state_path($uploadId) {
@@ -75,6 +140,11 @@ function open_upload_state($uploadId,$nonBlocking=false) {
   $lock = LOCK_EX | ($nonBlocking ? LOCK_NB : 0);
   if (!$path || !($handle = @fopen($path,'r+')) || !@flock($handle,$lock)) {
     if (is_resource($handle ?? null)) fclose($handle);
+    return [false,false,$path];
+  }
+  $stat = @lstat($path);
+  if (!$stat || ($stat['mode'] & 0170000) !== 0100000 || !same_upload_inode($stat,fstat($handle))) {
+    flock($handle,LOCK_UN); fclose($handle);
     return [false,false,$path];
   }
   rewind($handle);
@@ -107,12 +177,21 @@ function remove_upload_state($handle,$path,$file='',$status='cleanup') {
       }
     }
   }
+  $work = is_array($state ?? null) && isset($state['part']) ? upload_work_directory($state) : false;
+  if ($status !== 'success' && is_array($state ?? null) && isset($state['part']) && !$work) {
+    if (is_resource($handle)) {flock($handle,LOCK_UN); fclose($handle);}
+    return false;
+  }
   if ($file && !@unlink($file)) {
     $entries = @scandir(dirname($file));
     if ($entries === false || in_array(basename($file),$entries,true)) {
       if (is_resource($handle)) {flock($handle,LOCK_UN); fclose($handle);}
       return false;
     }
+  }
+  if ($work && !@rmdir($work['entry'])) {
+    if (is_resource($handle)) {flock($handle,LOCK_UN); fclose($handle);}
+    return $status === 'success';
   }
   if ($path && !@unlink($path) && $status !== 'success' && file_exists($path)) {
     if (is_resource($handle)) {flock($handle,LOCK_UN); fclose($handle);}
@@ -125,6 +204,7 @@ function remove_upload_state($handle,$path,$file='',$status='cleanup') {
 function cleanup_upload_states() {
   $expiry = time() - 3600;
   foreach (glob('/var/tmp/file-upload-*.json') ?: [] as $path) {
+    close_upload_directories();
     $mtime = @filemtime($path);
     if ($mtime === false || $mtime > $expiry || !preg_match('/\A\/var\/tmp\/file-upload-([a-f0-9]{48})\.json\z/D',$path,$match)) continue;
     [$state,$stateHandle,$statePath] = open_upload_state($match[1],true);
@@ -135,8 +215,10 @@ function cleanup_upload_states() {
       if (!$state && $statePath === $path) @unlink($statePath);
       continue;
     }
-    remove_upload_state($stateHandle,$statePath,($state['status'] ?? 'pending') === 'success' ? '' : upload_state_file($state));
+    $complete = ($state['status'] ?? 'pending') === 'success';
+    remove_upload_state($stateHandle,$statePath,$complete ? '' : upload_state_file($state),$complete ? 'success' : 'cleanup');
   }
+  close_upload_directories();
 }
 
 $mode = $_POST['mode'] ?? $_GET['mode'] ?? '';
@@ -169,10 +251,7 @@ case 'upload':
         if (is_resource($stateHandle)) {flock($stateHandle,LOCK_UN); fclose($stateHandle);}
         continue;
       }
-      $target = (string)($state['file'] ?? '');
-      $stat = @lstat($target);
-      $sameFile = valid_upload_target($target) && $stat && (int)$stat['dev'] === (int)($state['dev'] ?? -1) && (int)$stat['ino'] === (int)($state['ino'] ?? -1);
-      if (!remove_upload_state($stateHandle,$statePath,$sameFile ? $target : '')) die('error:cleanup');
+      if (!remove_upload_state($stateHandle,$statePath,upload_state_file($state))) die('error:cleanup');
       break;
     }
     die('stop');
@@ -182,44 +261,56 @@ case 'upload':
   if ($newUpload) {
     $file = valid_upload_target(rawurldecode($_POST['file'] ?? $_GET['file'] ?? ''));
     if (!$file || $total < 0) die('error:target');
-    $info = pathinfo($file); $n = 0;
-    while (file_exists($file) || is_link($file)) $file = $info['dirname'].'/'.preg_replace('/ \(\d+\)$/','',$info['filename']).' ('.++$n.')'.($info['extension'] ? '.'.$info['extension'] : '');
-    $handle = @fopen($file,'x+b');
-    if (!$handle) die('error:create');
-    chmod($file,0600);
-    $stat = fstat($handle);
+    $parent = open_upload_directory(dirname($file));
+    if (!$parent) die('error:target');
     $uploadId = bin2hex(random_bytes(24));
+    $part = '.file-upload-'.$uploadId;
+    $entry = $parent['path'].'/'.$part;
+    if (!@mkdir($entry,0700)) die('error:create');
+    $work = open_upload_directory($entry);
+    if (!$work) {@rmdir($entry); die('error:create');}
+    $partial = $work['path'].'/data';
+    $handle = @fopen($partial,'x+b');
+    if (!$handle) {@rmdir($entry); die('error:create');}
+    $descriptor = upload_descriptor_path($handle);
+    if (!$descriptor || !@chmod($descriptor,0600)) {fclose($handle); @unlink($partial); @rmdir($entry); die('error:create');}
+    $stat = fstat($handle);
     $statePath = upload_state_path($uploadId);
     $stateHandle = @fopen($statePath,'x+b');
-    if (!$stateHandle) {fclose($handle); @unlink($file); die('error:state');}
-    flock($stateHandle,LOCK_EX);
-    $state = ['status'=>'pending','file'=>$file,'session'=>$sessionKey,'total'=>$total,'dev'=>(int)$stat['dev'],'ino'=>(int)$stat['ino']];
-    if (!write_upload_state($stateHandle,$state)) {
-      fclose($handle);
-      remove_upload_state($stateHandle,$statePath,$file);
+    if (!$stateHandle) {fclose($handle); @unlink($partial); @rmdir($entry); die('error:state');}
+    $stateDescriptor = upload_descriptor_path($stateHandle);
+    if (!$stateDescriptor || !@chmod($stateDescriptor,0600)) {
+      fclose($handle); @unlink($partial); @rmdir($entry);
+      fclose($stateHandle); @unlink($statePath);
       die('error:state');
     }
-    flock($stateHandle,LOCK_UN);
-    fclose($stateHandle);
-    unset($stateHandle);
+    flock($stateHandle,LOCK_EX);
+    $state = ['status'=>'pending','file'=>$file,'part'=>$part,
+      'parent'=>['dev'=>(int)$parent['stat']['dev'],'ino'=>(int)$parent['stat']['ino']],
+      'directory'=>['dev'=>(int)$work['stat']['dev'],'ino'=>(int)$work['stat']['ino']],
+      'session'=>$sessionKey,'total'=>$total,'dev'=>(int)$stat['dev'],'ino'=>(int)$stat['ino']];
+    if (!write_upload_state($stateHandle,$state)) {
+      fclose($handle); @unlink($partial); @rmdir($entry);
+      flock($stateHandle,LOCK_UN); fclose($stateHandle); @unlink($statePath);
+      die('error:state');
+    }
   } else {
     [$state,$stateHandle,$statePath] = open_upload_state($uploadId);
     if (!$state || ($state['status'] ?? 'pending') !== 'pending' || !hash_equals((string)($state['session'] ?? ''),$sessionKey)) {
       if (is_resource($stateHandle)) {flock($stateHandle,LOCK_UN); fclose($stateHandle);}
       die('error:state');
     }
-    $file = (string)($state['file'] ?? '');
+    $file = upload_state_file($state);
     if ($total > 0 && (int)($state['total'] ?? 0) !== $total) {
       remove_upload_state($stateHandle,$statePath,upload_state_file($state));
       die('error:total');
     }
     $total = (int)($state['total'] ?? $total);
-    $targetStat = @lstat($file);
-    if (!$targetStat || is_link($file) || (int)$targetStat['dev'] !== (int)($state['dev'] ?? -1) || (int)$targetStat['ino'] !== (int)($state['ino'] ?? -1)) {
-      remove_upload_state($stateHandle,$statePath);
+    if (!$file) {
+      flock($stateHandle,LOCK_UN); fclose($stateHandle);
       die('error:target');
     }
-    $handle = @fopen($file,'c+b');
+    $handle = @fopen($file,'r+b');
     if (!$handle || !flock($handle,LOCK_EX)) {
       if (is_resource($handle)) fclose($handle);
       remove_upload_state($stateHandle,$statePath);
@@ -235,7 +326,7 @@ case 'upload':
 
   if (!isset($stateHandle)) [$state,$stateHandle,$statePath] = open_upload_state($uploadId);
   $targetStat = fstat($handle);
-  if (!$targetStat || (int)$targetStat['size'] !== $start) {
+  if (!$state || !same_upload_inode($targetStat,$state) || (int)$targetStat['size'] !== $start) {
     flock($handle,LOCK_UN); fclose($handle);
     if (is_resource($stateHandle)) {flock($stateHandle,LOCK_UN); fclose($stateHandle);}
     die('error:offset');
@@ -275,9 +366,15 @@ case 'upload':
   $complete = $total === 0 ? ($start === 0 && $written === 0) : $start + $written === $total;
   if ($written !== $chunkLength) $complete = false;
   if ($complete) {
-    chgrp($file,'users');
-    chown($file,'nobody');
-    chmod($file,0666);
+    $descriptor = upload_descriptor_path($handle);
+    chgrp($descriptor,'users');
+    chown($descriptor,'nobody');
+    chmod($descriptor,0666);
+    if (!publish_upload_file($state,$handle)) {
+      flock($handle,LOCK_UN); fclose($handle);
+      remove_upload_state($stateHandle,$statePath,upload_state_file($state));
+      die('error:publish');
+    }
   }
   if (!$complete) @touch($statePath);
   flock($handle,LOCK_UN); fclose($handle);
