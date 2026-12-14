@@ -354,6 +354,15 @@ function vm_form_storage_allowed($config) {
 	return true;
 }
 
+function vm_updated_domain_xml($xml,$config,$prepareNvram=true) {
+	global $lv;
+	$existing = custom::createArray('domain',$xml);
+	$updated = custom::createArray('domain',$lv->config_to_xml($config,false,$prepareNvram));
+	array_update_recursive($existing,$updated);
+	$merged = array_replace_recursive($existing,$updated);
+	return $lv->appendqemucmdline(custom::createXML('domain',$merged)->saveXML(),$config['qemucmdline'] ?? '');
+}
+
 	$docroot ??= ($_SERVER['DOCUMENT_ROOT'] ?: '/usr/local/emhttp');
 	require_once "$docroot/plugins/dynamix.vm.manager/include/libvirt.php";
 	require_once "$docroot/webGui/include/Custom.php";

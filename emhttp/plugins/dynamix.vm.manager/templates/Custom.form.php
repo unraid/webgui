@@ -264,19 +264,17 @@ if (isset($_POST['updatevm'])) {
 		$xml = str_replace($olduuid,$newuuid,$xml);
 	} else {
 		// form view
+		$preview = vm_updated_domain_xml($strXML,$_POST,false);
+		if (!vm_domain_xml_allowed($preview)) {
+			echo json_encode(['error' => _('VM definition contains an unsupported host resource')]);
+			exit;
+		}
 		if (($error = create_vdisk($_POST)) === false) {
-			$arrExistingConfig = custom::createArray('domain',$strXML);
-			$arrUpdatedConfig = custom::createArray('domain',$lv->config_to_xml($_POST));
+			$xml = vm_updated_domain_xml($strXML,$_POST);
 			if ($debug) {
 				file_put_contents("/tmp/vmdebug_exist",$strXML);
-				file_put_contents("/tmp/vmdebug_new",$lv->config_to_xml($_POST));
-				file_put_contents("/tmp/vmdebug_arrayN",json_encode($arrUpdatedConfig,JSON_PRETTY_PRINT));
-				file_put_contents("/tmp/vmdebug_arrayE",json_encode($arrExistingConfig,JSON_PRETTY_PRINT));
+				file_put_contents("/tmp/vmdebug_new",$xml);
 			}
-			array_update_recursive($arrExistingConfig, $arrUpdatedConfig);
-			$arrConfig = array_replace_recursive($arrExistingConfig, $arrUpdatedConfig);
-			$xml = custom::createXML('domain',$arrConfig)->saveXML();
-			$xml = $lv->appendqemucmdline($xml,$_POST["qemucmdline"]);
 		} else {
 			echo json_encode(['error' => $error]);
 			exit;

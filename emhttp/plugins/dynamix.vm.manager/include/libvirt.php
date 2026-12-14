@@ -241,7 +241,7 @@ class Libvirt {
 		return $arrReturn;
 	}
 
-	function config_to_xml($config, $vmclone=false) {
+	function config_to_xml($config, $vmclone=false, $prepareNvram=true) {
 		$domain = $config['domain'];
 		$media = $config['media'];
 		$nics = $config['nic'];
@@ -274,12 +274,12 @@ class Libvirt {
 		$osbootdev = '';
 		if (!empty($domain['ovmf'])) {
 			if ($domain['ovmf'] == 1) {
-				if (!is_file('/etc/libvirt/qemu/nvram/'.$uuid.'_VARS-pure-efi.fd')) {
+				if ($prepareNvram && !is_file('/etc/libvirt/qemu/nvram/'.$uuid.'_VARS-pure-efi.fd')) {
 					// Create a new copy of OVMF VARS for this VM
 					mkdir('/etc/libvirt/qemu/nvram/', 0777, true);
 					copy('/usr/share/qemu/ovmf-x64/OVMF_VARS-pure-efi.fd', '/etc/libvirt/qemu/nvram/'.$uuid.'_VARS-pure-efi.fd');
 				}
-				if (is_file('/etc/libvirt/qemu/nvram/'.$uuid.'_VARS-pure-efi-tpm.fd')) {
+				if ($prepareNvram && is_file('/etc/libvirt/qemu/nvram/'.$uuid.'_VARS-pure-efi-tpm.fd')) {
 					// Delete OVMF-TPM VARS for this VM if found
 					unlink('/etc/libvirt/qemu/nvram/'.$uuid.'_VARS-pure-efi-tpm.fd');
 				}
@@ -288,12 +288,12 @@ class Libvirt {
 				if ($domain['usbboot'] == 'Yes') $osbootdev = "<boot dev='fd'/>";
 			}
 			if ($domain['ovmf'] == 2) {
-				if (!is_file('/etc/libvirt/qemu/nvram/'.$uuid.'_VARS-pure-efi-tpm.fd')) {
+				if ($prepareNvram && !is_file('/etc/libvirt/qemu/nvram/'.$uuid.'_VARS-pure-efi-tpm.fd')) {
 					// Create a new copy of OVMF VARS for this VM
 					mkdir('/etc/libvirt/qemu/nvram/', 0777, true);
 					copy('/usr/share/qemu/ovmf-x64/OVMF_VARS-pure-efi-tpm.fd', '/etc/libvirt/qemu/nvram/'.$uuid.'_VARS-pure-efi-tpm.fd');
 				}
-				if (is_file('/etc/libvirt/qemu/nvram/'.$uuid.'_VARS-pure-efi.fd')) {
+				if ($prepareNvram && is_file('/etc/libvirt/qemu/nvram/'.$uuid.'_VARS-pure-efi.fd')) {
 					// Delete OVMF VARS for this VM if found
 					unlink('/etc/libvirt/qemu/nvram/'.$uuid.'_VARS-pure-efi.fd');
 				}
@@ -1021,6 +1021,11 @@ class Libvirt {
 		}
 		# Set storage for disks.
 		foreach ($config['disk'] as $i => $disk) { $config['disk'][$i]['storage'] = $config['template']['storage'];}
+		$preview = $this->appendqemucmdline($this->config_to_xml($config,false,false),$config['qemucmdline'] ?? '');
+		if (!vm_domain_xml_allowed($preview)) {
+			$this->last_error = 'VM definition contains an unsupported host resource';
+			return false;
+		}
 		// attempt to create all disk images if needed
 		$diskcount = 0;
 		if (!empty($config['disk'])) {
