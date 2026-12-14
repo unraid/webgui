@@ -305,9 +305,9 @@ function fileEdit(id) {
   }
   // file editor dialog
   var saving = false;
+  dfm.window.html($("#dfm_templateEditFile").html().dfm_build());
   var editSession = editor.session;
   var editControl = editor;
-  dfm.window.html($("#dfm_templateEditFile").html().dfm_build());
   delete window.dfm_file_source;
   dfm.window.dialog({
     classes: {'ui-dialog': 'ui-dfm ui-corner-all'},
