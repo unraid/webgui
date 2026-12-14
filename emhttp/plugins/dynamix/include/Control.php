@@ -124,6 +124,28 @@ function publish_upload_file($state,$handle) {
   return false;
 }
 
+function upload_uses_mount_permissions($descriptor) {
+  if (!$descriptor) return false;
+  $output = [];
+  exec('/usr/bin/stat -fL -c %T -- '.escapeshellarg($descriptor).' 2>/dev/null',$output,$status);
+  return $status === 0 && in_array(trim(implode('',$output)),['msdos','exfat'],true)
+    && is_readable($descriptor) && is_writable($descriptor);
+}
+
+function finalize_upload_metadata($handle) {
+  $descriptor = upload_descriptor_path($handle);
+  if (!$descriptor) return false;
+  @chown($descriptor,'nobody');
+  @chgrp($descriptor,'users');
+  @chmod($descriptor,0666);
+  $stat = fstat($handle);
+  $owner = posix_getpwnam('nobody');
+  $group = posix_getgrnam('users');
+  if ($stat && $owner && $group && (int)$stat['uid'] === (int)$owner['uid']
+      && (int)$stat['gid'] === (int)$group['gid'] && ($stat['mode'] & 0777) === 0666) return true;
+  return upload_uses_mount_permissions($descriptor);
+}
+
 function upload_state_path($uploadId) {
   return preg_match('/\\A[a-f0-9]{48}\\z/D',(string)$uploadId) ? "/var/tmp/file-upload-$uploadId.json" : '';
 }
@@ -273,7 +295,7 @@ case 'upload':
     $handle = @fopen($partial,'x+b');
     if (!$handle) {@rmdir($entry); die('error:create');}
     $descriptor = upload_descriptor_path($handle);
-    if (!$descriptor || !@chmod($descriptor,0600)) {fclose($handle); @unlink($partial); @rmdir($entry); die('error:create');}
+    if (!$descriptor || (!@chmod($descriptor,0600) && !upload_uses_mount_permissions($descriptor))) {fclose($handle); @unlink($partial); @rmdir($entry); die('error:create');}
     $stat = fstat($handle);
     $statePath = upload_state_path($uploadId);
     $stateHandle = @fopen($statePath,'x+b');
@@ -362,14 +384,19 @@ case 'upload':
     remove_upload_state($stateHandle,$statePath,$sameFile);
     die('error:write');
   }
-  fflush($handle);
+  if (!@fflush($handle)) {
+    flock($handle,LOCK_UN); fclose($handle);
+    remove_upload_state($stateHandle,$statePath,upload_state_file($state));
+    die('error:write');
+  }
   $complete = $total === 0 ? ($start === 0 && $written === 0) : $start + $written === $total;
   if ($written !== $chunkLength) $complete = false;
   if ($complete) {
-    $descriptor = upload_descriptor_path($handle);
-    chgrp($descriptor,'users');
-    chown($descriptor,'nobody');
-    chmod($descriptor,0666);
+    if (!finalize_upload_metadata($handle)) {
+      flock($handle,LOCK_UN); fclose($handle);
+      remove_upload_state($stateHandle,$statePath,upload_state_file($state));
+      die('error:permissions');
+    }
     if (!publish_upload_file($state,$handle)) {
       flock($handle,LOCK_UN); fclose($handle);
       remove_upload_state($stateHandle,$statePath,upload_state_file($state));
