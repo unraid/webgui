@@ -179,16 +179,27 @@ function vm_storage_path_allowed($path, bool $allowNamedPools = false) {
 
 	if (!preg_match('#\A(/mnt/([^/]+))(?:/|$)#',$normalized,$matches)) return false;
 	$storage = $matches[2];
+	$storageRoot = $matches[1];
 	$isStandardRoot = preg_match('/\A(?:user|cache|disk[0-9]+)\z/',$storage);
-	if (!$isStandardRoot) {
+	if (in_array($storage,['disks','remotes'],true)) {
+		if (!$allowNamedPools || !preg_match('#\A(/mnt/(?:disks|remotes)/[^/]+)(?:/|$)#',$normalized,$mount)) return false;
+		$storageRoot = $mount[1];
+		$mounted = false;
+		foreach (@file('/proc/self/mountinfo',FILE_IGNORE_NEW_LINES) ?: [] as $line) {
+			$fields = explode(' ',$line);
+			$mountpoint = preg_replace_callback('/\\\\([0-7]{3})/',static fn($value) => chr(octdec($value[1])),$fields[4] ?? '');
+			if ($mountpoint === $storageRoot) {$mounted = true; break;}
+		}
+		if (!$mounted) return false;
+	} elseif (!$isStandardRoot) {
 		if (!$allowNamedPools) return false;
 		global $docroot;
 		static $pools = null;
 		$pools ??= pools_filter(@parse_ini_file("$docroot/state/disks.ini",true) ?: []);
 		if (!in_array($storage,$pools,true)) return false;
 	}
-	$root = realpath($matches[1]);
-	if ($root === false || (!$isStandardRoot && $root !== $matches[1])) return false;
+	$root = realpath($storageRoot);
+	if ($root === false || (!$isStandardRoot && $root !== $storageRoot)) return false;
 
 	// Resolve the existing portion of the path so symlinks cannot escape the allowed root.
 	// A missing final path is still valid, but a broken symlink is rejected fail-closed.
