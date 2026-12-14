@@ -169,6 +169,36 @@ function upload_handle_hash($handle) {
   return hash_final($hash);
 }
 
+function upload_publication_record($state) {
+  $work = upload_work_directory($state);
+  if (!$work || !isset($state['publication'])) return false;
+  $path = $work['path'].'/publication.json';
+  $stat = @lstat($path);
+  if (!$stat || ($stat['mode'] & 0170000) !== 0100000 || $stat['size'] > 16384) return false;
+  $handle = @fopen($path,'rb');
+  if (!$handle) return false;
+  $record = same_upload_inode(fstat($handle),$stat) ? read_upload_state($handle) : false;
+  fclose($handle);
+  $copy = $record['copy'] ?? null;
+  $expected = $state['publication'];
+  if (!is_array($copy) || ($copy['root'] ?? null) !== ($expected['root'] ?? null)
+      || ($copy['part'] ?? null) !== ($expected['part'] ?? null) || ($copy['parent'] ?? null) !== ($expected['parent'] ?? null)
+      || !isset($copy['dev'],$copy['ino'])) return false;
+  return ['path'=>$path,'stat'=>$stat,'copy'=>$copy];
+}
+
+function write_upload_publication_record(&$state) {
+  $work = upload_work_directory($state);
+  if (!$work) return false;
+  $handle = @fopen($work['path'].'/publication.json','x+b');
+  if (!$handle) return false;
+  $stat = fstat($handle);
+  $state['publicationRecord'] = ['dev'=>(int)$stat['dev'],'ino'=>(int)$stat['ino']];
+  $ok = write_upload_state($handle,['copy'=>$state['publication']]);
+  fclose($handle);
+  return $ok;
+}
+
 function cleanup_upload_publication($state) {
   $copy = $state['publication'] ?? null;
   if (!$copy || ($copy['consumed'] ?? false) === true) return true;
@@ -204,7 +234,14 @@ function publish_upload_file(&$state,$handle,$stateHandle) {
     $publishedStat = fstat($copyHandle);
     $state['publication']['dev'] = (int)$publishedStat['dev'];
     $state['publication']['ino'] = (int)$publishedStat['ino'];
-    $ok = write_upload_state($stateHandle,$state) && rewind($handle)
+    $recordedCopy = write_upload_publication_record($state);
+    $recordedState = write_upload_state($stateHandle,$state);
+    if (!$recordedCopy || !$recordedState) {
+      cleanup_upload_publication($state);
+      fclose($copyHandle);
+      return false;
+    }
+    $ok = rewind($handle)
       && stream_copy_to_stream($handle,$copyHandle) === fstat($handle)['size']
       && @fflush($copyHandle) && finalize_upload_metadata($copyHandle);
     if ($ok) {
@@ -340,6 +377,8 @@ function remove_upload_state($handle,$path,$file='',$status='cleanup',$latestSta
   if (is_resource($handle)) {
     rewind($handle);
     $state = $latestState ?? read_upload_state($handle);
+    $publicationRecord = is_array($state) ? upload_publication_record($state) : false;
+    if ($publicationRecord && !isset($state['publication']['dev'],$state['publication']['ino'])) $state['publication'] = $publicationRecord['copy'];
     if (is_array($state)) {
       $state['status'] = $status === 'deleted' ? 'cleanup' : $status;
       if (!write_upload_state($handle,$state)) {
@@ -361,13 +400,21 @@ function remove_upload_state($handle,$path,$file='',$status='cleanup',$latestSta
       return false;
     }
   }
-  if ($work && !@rmdir($work['entry'])) {
-    if (is_resource($handle)) {flock($handle,LOCK_UN); fclose($handle);}
-    return false;
-  }
   if (is_array($state ?? null) && !cleanup_upload_publication($state)) {
     if (is_resource($handle)) {flock($handle,LOCK_UN); fclose($handle);}
     return false;
+  }
+  if ($work) {
+    $recordPath = $work['path'].'/publication.json';
+    $recordStat = @lstat($recordPath);
+    if ($recordStat && (!same_upload_inode($recordStat,$state['publicationRecord'] ?? ($publicationRecord['stat'] ?? [])) || !@unlink($recordPath))) {
+      if (is_resource($handle)) {flock($handle,LOCK_UN); fclose($handle);}
+      return false;
+    }
+    if (!@rmdir($work['entry'])) {
+      if (is_resource($handle)) {flock($handle,LOCK_UN); fclose($handle);}
+      return false;
+    }
   }
   if ($status === 'deleted' && is_resource($handle)) {
     $ok = write_upload_state($handle,['status'=>'deleted','session'=>$state['session'] ?? '']);
@@ -606,7 +653,7 @@ case 'upload':
     }
     if (!publish_upload_file($state,$handle,$stateHandle)) {
       flock($handle,LOCK_UN); fclose($handle);
-      remove_upload_state($stateHandle,$statePath,upload_state_file($state));
+      remove_upload_state($stateHandle,$statePath,upload_state_file($state),'cleanup',$state);
       die('error:publish');
     }
   }
