@@ -200,6 +200,10 @@ function write_upload_publication_record(&$state,$update=false) {
   if ($update && !same_upload_inode($stat,$known['stat'])) {fclose($handle); return false;}
   $state['publicationRecord'] = ['dev'=>(int)$stat['dev'],'ino'=>(int)$stat['ino']];
   $ok = write_upload_state($handle,['copy'=>$state['publication']]);
+  if (!$ok && !$update) {
+    clearstatcache(true,$path);
+    if (same_upload_inode(@lstat($path),$stat) && @unlink($path)) unset($state['publicationRecord']);
+  }
   fclose($handle);
   return $ok;
 }
