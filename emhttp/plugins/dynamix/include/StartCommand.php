@@ -15,7 +15,7 @@ $docroot ??= ($_SERVER['DOCUMENT_ROOT'] ?: '/usr/local/emhttp');
 require_once "$docroot/webGui/include/Secure.php";
 
 function pgrep($proc) {
-  return exec('pgrep --ns $$ -f '.escapeshellarg($proc));
+  return exec('pgrep --ns $$ -f '.escapeshellarg(addcslashes($proc, '\\.^$*+?()[]{}|')));
 }
 
 if (isset($_POST['kill'])) {
