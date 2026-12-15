@@ -1334,6 +1334,10 @@ window.addEventListener('pagehide',function() {
 retryUploadCleanup();
 
 function stopUpload(file,error,errorType,uploadId,filePath) {
+  if (uploadId && activeUploadId !== uploadId) {
+    cancelUploadId(uploadId);
+    return;
+  }
   window.onbeforeunload = null;
   currentXhr = null;
   activeUploadId = null;
@@ -1366,6 +1370,10 @@ function downloadFile(source) {
 }
 
 function uploadFile(files,index,start,time,prefetchedBuffer,uploadId) {
+  if (uploadId && activeUploadId !== uploadId) {
+    cancelUploadId(uploadId);
+    return;
+  }
   var file = files[index];
   var filePath = dir.replace(/\/+$/, '') + '/' + file.name;
   if (start === 0 && !uploadId) {
@@ -1375,6 +1383,10 @@ function uploadFile(files,index,start,time,prefetchedBuffer,uploadId) {
     activeUploadId = initialId;
     rememberUploadId(initialId);
     currentXhr = $.post('/webGui/include/Control.php',{mode:'upload-init',uploadId:initialId,file:encodeURIComponent(filePath),total:file.size},function(reply) {
+      if (activeUploadId !== initialId) {
+        cancelUploadId(initialId);
+        return;
+      }
       var result;
       try { result = typeof reply === 'string' ? JSON.parse(reply) : reply; } catch (e) { result = {}; }
       if (!result || result.uploadId !== initialId) {
@@ -1405,6 +1417,10 @@ function uploadFile(files,index,start,time,prefetchedBuffer,uploadId) {
   xhr.timeout = Math.max(600000, slice / 1024 * 60); // ~1 minute per MB, minimum 10 minutes
 
   xhr.onload = function() {
+    if (activeUploadId !== uploadId) {
+      cancelUploadId(uploadId);
+      return;
+    }
     if (cancel === 1) {
       stopUpload(file.name, false, null, uploadId, filePath);
       return;
@@ -1484,7 +1500,7 @@ function uploadFile(files,index,start,time,prefetchedBuffer,uploadId) {
   // Converting to ArrayBuffer first uses a different WebKit code path that behaves correctly.
   // To minimize the disk-read overhead, the next chunk is prefetched in parallel while this one sends.
   (prefetchedBuffer ? Promise.resolve(prefetchedBuffer) : blob.arrayBuffer()).then(function(buffer) {
-    if (cancel === 1) return;
+    if (cancel === 1 || activeUploadId !== uploadId) return;
     xhr.send(buffer);
   }).catch(function() {
     stopUpload(file.name, true, 'read', uploadId, filePath);
