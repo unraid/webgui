@@ -117,6 +117,10 @@ function upload_mount_root($directory) {
     if (($mount === $directory || str_starts_with($directory,$mount.'/'))
         && str_starts_with($mount,$root) && strlen($mount) > strlen($root)) $root = $mount;
   }
+  // Keep shfs staging inside its share, preserving the share's directory and placement identity.
+  if (in_array($root,['/mnt/user','/mnt/user0'],true) && str_starts_with($directory,$root.'/')) {
+    $root .= '/'.explode('/',substr($directory,strlen($root)+1))[0];
+  }
   $stat = @stat($directory);
   if (!$stat) return false;
   $volumeRoot = $directory;
@@ -537,6 +541,17 @@ case 'upload':
     if (!@mkdir($entry,0700)) $failInitialization('error:create');
     $ownedDirectory = @lstat($entry);
     $state['directory'] = ['dev'=>(int)$ownedDirectory['dev'],'ino'=>(int)$ownedDirectory['ino']];
+    // A previously empty shfs share gains its backing inode when staging is created.
+    // Refresh from the pinned directories, and still reject any replaced pathname.
+    clearstatcache(true);
+    $currentParent = @stat($parent['path']);
+    $currentWorkParent = @stat($workParent['path']);
+    if (!same_upload_inode(@lstat(dirname($file)),$currentParent)
+        || !same_upload_inode(@lstat($workRoot),$currentWorkParent)
+        || $currentParent['dev'] !== $parent['stat']['dev']
+        || $currentWorkParent['dev'] !== $workParent['stat']['dev']) $failInitialization('error:target');
+    $state['parent'] = ['dev'=>(int)$currentParent['dev'],'ino'=>(int)$currentParent['ino']];
+    $state['workParent'] = ['dev'=>(int)$currentWorkParent['dev'],'ino'=>(int)$currentWorkParent['ino']];
     if (!write_upload_state($stateHandle,$state)) $failInitialization('error:state');
     $work = open_upload_directory($entry);
     if (!$work) $failInitialization('error:create');
