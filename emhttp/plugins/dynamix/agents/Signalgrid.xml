@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+  <Agent>
+    <Name>Signalgrid</Name>
+    <Variables>
+      <Variable Help="Enter your client key from [a href='https://web.signalgrid.co/' target='_blank'][u]Signalgrid[/u]." Desc="Client Key" Default="">CLIENT_KEY</Variable>
+      <Variable Help="Enter the token for the channel that should receive notifications." Desc="Channel Token" Default="">CHANNEL</Variable>
+      <Variable Help="Enter yes for critical delivery of alerts only. Requires Signalgrid Pro and permission on the device." Desc="Critical Alerts (yes/no)" Default="no">CRITICAL_ALERTS</Variable>
+      <Variable Help="Select the fields to include in the notification title." Desc="Notification Title" Default="$SUBJECT">TITLE</Variable>
+      <Variable Help="Select the fields to include in the notification body." Desc="Notification Message" Default="$DESCRIPTION">MESSAGE</Variable>
+    </Variables>
+    <Script>
+      <![CDATA[
+      #!/bin/bash
+      ############
+      {0}
+      ############
+      TITLE=${TITLE//\\n/$'\n'}
+      MESSAGE=${MESSAGE//\\n/$'\n'}
+      TYPE=INFO
+      EXTRA=()
+      case "$IMPORTANCE" in
+      warning)
+        TYPE=WARN
+        ;;
+      alert)
+        TYPE=CRIT
+        if [[ "$CRITICAL_ALERTS" == [Yy][Ee][Ss] ]]; then
+          EXTRA=(--data-urlencode "critical=true")
+        fi
+        ;;
+      esac
+
+      curl --silent --show-error --fail --connect-timeout 5 --max-time 15 \
+        --data-urlencode "client_key@/dev/fd/3" \
+        --data-urlencode "channel@/dev/fd/4" \
+        --data-urlencode "title=${TITLE:-${EVENT:-Unraid}}" \
+        --data-urlencode "body=${MESSAGE:-${SUBJECT:-Unraid notification}}" \
+        --data-urlencode "type=$TYPE" \
+        "${EXTRA[@]}" \
+        https://api.signalgrid.co/v1/push \
+        3< <(printf '%s' "$CLIENT_KEY") 4< <(printf '%s' "$CHANNEL") 2>&1
+      ]]>
+    </Script>
+  </Agent>
