@@ -187,7 +187,7 @@ case 'upload':
     $targetStat = @lstat($file);
     if (!$targetStat || is_link($file) || (int)$targetStat['dev'] !== (int)($state['dev'] ?? -1) || (int)$targetStat['ino'] !== (int)($state['ino'] ?? -1)) {
       remove_upload_state($stateHandle,$statePath);
-      die('error:target');
+      die('error:changed');
     }
     $handle = @fopen($file,'c+b');
     if (!$handle || !flock($handle,LOCK_EX)) {
