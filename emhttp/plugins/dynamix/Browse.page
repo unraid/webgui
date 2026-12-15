@@ -329,15 +329,16 @@ function fileEdit(id) {
         var wasReadOnly = editControl.getReadOnly();
         editControl.setReadOnly(true);
         function saveFailed(message) {
-          if (editWindow.data('editorInstance') !== editInstance) return;
-          saving = false;
-          editControl.setReadOnly(wasReadOnly);
-          saveButton.prop('disabled',false);
-          swal({title:"_(Save Error)_",text:message,type:'error'});
+          if (editWindow.data('editorInstance') === editInstance) {
+            saving = false;
+            editControl.setReadOnly(wasReadOnly);
+            saveButton.prop('disabled',false);
+          }
+          swal({title:"_(Save Error)_",text:fileName(source)+': '+message,type:'error'});
         }
         $.post('/webGui/include/Control.php',{mode:'save', file:encodeURIComponent(source), data:encodeURIComponent(editSession.getValue())},function(result){
-          if (editWindow.data('editorInstance') !== editInstance) return;
           if (result && result.success === true) {
+            if (editWindow.data('editorInstance') !== editInstance) return;
             editWindow.dialog('close');
             editWindow.dialog('destroy');
             setTimeout(loadList,100);
