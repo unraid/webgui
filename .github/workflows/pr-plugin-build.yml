@@ -98,12 +98,13 @@ jobs:
           [ -n "$runtime_tag" ] || { echo "No stable preview runtime for $BASE_BRANCH" >&2; exit 1; }
           BASE_SHA=$(git rev-parse "$runtime_tag^{commit}")
           echo "Preview runtime baseline: $runtime_tag ($BASE_SHA)"
-          # Keep shared file-manager dialogs with their selected caller.
-          dialogs=emhttp/plugins/dynamix/include/Templates.php
-          if grep -Fxq emhttp/plugins/dynamix/Browse.page changed_files.txt &&
-             ! git diff --quiet "$BASE_SHA" HEAD -- "$dialogs"; then
-            printf '%s\n' "$dialogs" >> changed_files.txt
-          fi
+          # Keep file-manager handlers and dialogs with their selected caller.
+          for dependency in emhttp/plugins/dynamix/include/Control.php emhttp/plugins/dynamix/include/Templates.php; do
+            if grep -Fxq emhttp/plugins/dynamix/Browse.page changed_files.txt &&
+               ! git diff --quiet "$BASE_SHA" HEAD -- "$dependency"; then
+              printf '%s\n' "$dependency" >> changed_files.txt
+            fi
+          done
           # Keep the Docker environment helper with either selected caller.
           docker_helper=emhttp/plugins/dynamix.docker.manager/include/Helpers.php
           for caller in emhttp/plugins/dynamix.docker.manager/include/CreateDocker.php emhttp/plugins/dynamix.docker.manager/scripts/update_container; do
