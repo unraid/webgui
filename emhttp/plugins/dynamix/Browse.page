@@ -318,6 +318,7 @@ function fileEdit(id) {
     resizable: false,
     modal: true,
     draggable: false,
+    close: function(){ $(this).removeData('editorInstance'); },
     buttons: {
       "_(Save)_": function(){
         if (saving) return;
