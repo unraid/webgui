@@ -128,7 +128,7 @@ case 'upload':
   if ($cancel === 1) {
     $cancelTarget = '';
     if ($uploadId === '') {
-      $cancelTarget = valid_upload_target(rawurldecode($_POST['file'] ?? $_GET['file'] ?? ''));
+      $cancelTarget = valid_upload_target($_POST['file'] ?? $_GET['file'] ?? '');
       if (!$cancelTarget) die('stop');
     }
     $statePaths = $uploadId !== '' ? [upload_state_path($uploadId)] : (glob('/var/tmp/file-upload-*.json') ?: []);
@@ -154,7 +154,7 @@ case 'upload':
 
   $newUpload = $uploadId === '' && $start === 0;
   if ($newUpload) {
-    $file = valid_upload_target(rawurldecode($_POST['file'] ?? $_GET['file'] ?? ''));
+    $file = valid_upload_target($_POST['file'] ?? $_GET['file'] ?? '');
     if (!$file || $total < 0) die('error:target');
     $info = pathinfo($file); $n = 0;
     while (file_exists($file) || is_link($file)) $file = $info['dirname'].'/'.preg_replace('/ \(\d+\)$/','',$info['filename']).' ('.++$n.')'.($info['extension'] ? '.'.$info['extension'] : '');
