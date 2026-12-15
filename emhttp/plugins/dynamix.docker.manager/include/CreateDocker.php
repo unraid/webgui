@@ -257,9 +257,8 @@ if (isset($_POST['updateContainer']) || isset($_GET['updateContainer'])){
   }
   $invalidContainers = [];
   foreach ($containers as $value) {
-    $value = unscript(urldecode((string)$value));
-    if (!preg_match('/\\A[A-Za-z0-9][A-Za-z0-9 ._-]*\\z/D',$value)) {
-      $invalidContainers[] = $value;
+    if (!is_string($value) || !preg_match('/\\A[A-Za-z0-9][A-Za-z0-9 ._-]*\\z/D',$value)) {
+      $invalidContainers[] = is_string($value) ? $value : '[unsupported value]';
       continue;
     }
     $tmpl = $DockerTemplates->getUserTemplate($value);
