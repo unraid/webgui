@@ -47,8 +47,11 @@ function valid_upload_target($name) {
   $name = (string)$name;
   $file = validname($name);
   $base = basename($name);
-  return $file && $base === basename($file) && strlen($base) <= 255
-    && preg_match('/\\A[^\x00-\x1F\x7F\\/\\\\]+\\z/uD',$base) === 1 ? $file : '';
+  if (!$file || $base !== basename($file) || strlen($base) > 255
+      || preg_match('/\\A[^\x00-\x1F\x7F\\/\\\\]+\\z/uD',$base) !== 1) return '';
+  clearstatcache(true,$file);
+  $existing = @lstat($file);
+  return $existing === false || ($existing['mode'] & 0170000) === 0100000 ? $file : '';
 }
 
 function upload_state_file($state) {
