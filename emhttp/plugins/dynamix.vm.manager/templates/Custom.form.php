@@ -23,6 +23,14 @@ if (substr($_SERVER['REQUEST_URI'],0,4) != '/VMs') {
 	require_once "$docroot/webGui/include/Translations.php";
 }
 
+if (isset($_POST['createvm']) || isset($_POST['updatevm']) || isset($_POST['createvmtemplate'])) {
+	$allowed = isset($_POST['xmldesc']) ? vm_domain_xml_allowed($_POST['xmldesc'],$validationError) : vm_form_storage_allowed($_POST,$validationError);
+	if (!$allowed) {
+		echo json_encode(['error' => _($validationError ?? 'VM definition contains an unsupported host resource')]);
+		exit;
+	}
+}
+
 $arrValidMachineTypes = getValidMachineTypes();
 $arrValidPCIDevices   = getValidPCIDevices();
 $arrValidGPUDevices   = getValidGPUDevices();
@@ -227,6 +235,14 @@ if (isset($_POST['updatevm'])) {
 		exit;
 	}
 
+	$directoryMove = null;
+	$directoryMoved = false;
+	$restoreDirectory = static function () use (&$directoryMove,&$directoryMoved) {
+		if (!$directoryMoved) return true;
+		if (!rename($directoryMove['to'],$directoryMove['from'])) return false;
+		$directoryMoved = false;
+		return true;
+	};
 	// backup xml for existing domain in ram
 	if ($dom && empty($_POST['xmldesc'])) {
 		$oldName = $lv->domain_get_name($dom);
@@ -234,14 +250,13 @@ if (isset($_POST['updatevm'])) {
 		$oldDir = $domain_cfg['DOMAINDIR'].$oldName;
 		$newDir = $domain_cfg['DOMAINDIR'].$newName;
 		if ($oldName && $newName && is_dir($oldDir) && !is_dir($newDir)) {
-			// mv domain/vmname folder
-			if (rename($oldDir, $newDir)) {
-				// replace all disk paths in xml
-				foreach ($_POST['disk'] as &$arrDisk) {
-					if ($arrDisk['new']) $arrDisk['new'] = str_replace($oldDir, $newDir, $arrDisk['new']);
-					if ($arrDisk['image']) $arrDisk['image'] = str_replace($oldDir, $newDir, $arrDisk['image']);
-				}
+			$directoryMove = ['from'=>$oldDir,'to'=>$newDir];
+			// replace all disk paths in the proposed definition
+			foreach ($_POST['disk'] as &$arrDisk) {
+				if ($arrDisk['new']) $arrDisk['new'] = str_replace($oldDir, $newDir, $arrDisk['new']);
+				if ($arrDisk['image']) $arrDisk['image'] = str_replace($oldDir, $newDir, $arrDisk['image']);
 			}
+			unset($arrDisk);
 		}
 	}
 	$newuuid = $uuid;
@@ -256,23 +271,35 @@ if (isset($_POST['updatevm'])) {
 		$xml = str_replace($olduuid,$newuuid,$xml);
 	} else {
 		// form view
+		$preview = vm_updated_domain_xml($strXML,$_POST,false);
+		if (!vm_domain_xml_allowed($preview,$validationError)) {
+			echo json_encode(['error' => _($validationError ?? 'VM definition contains an unsupported host resource')]);
+			exit;
+		}
+		if ($directoryMove) {
+			if (!rename($directoryMove['from'],$directoryMove['to'])) {
+				echo json_encode(['error' => _('Unable to rename the VM folder')]);
+				exit;
+			}
+			$directoryMoved = true;
+		}
 		if (($error = create_vdisk($_POST)) === false) {
-			$arrExistingConfig = custom::createArray('domain',$strXML);
-			$arrUpdatedConfig = custom::createArray('domain',$lv->config_to_xml($_POST));
+			$xml = vm_updated_domain_xml($strXML,$_POST);
 			if ($debug) {
 				file_put_contents("/tmp/vmdebug_exist",$strXML);
-				file_put_contents("/tmp/vmdebug_new",$lv->config_to_xml($_POST));
-				file_put_contents("/tmp/vmdebug_arrayN",json_encode($arrUpdatedConfig,JSON_PRETTY_PRINT));
-				file_put_contents("/tmp/vmdebug_arrayE",json_encode($arrExistingConfig,JSON_PRETTY_PRINT));
+				file_put_contents("/tmp/vmdebug_new",$xml);
 			}
-			array_update_recursive($arrExistingConfig, $arrUpdatedConfig);
-			$arrConfig = array_replace_recursive($arrExistingConfig, $arrUpdatedConfig);
-			$xml = custom::createXML('domain',$arrConfig)->saveXML();
-			$xml = $lv->appendqemucmdline($xml,$_POST["qemucmdline"]);
 		} else {
+			if (!$restoreDirectory()) $error .= '. '._('Unable to restore the VM folder');
 			echo json_encode(['error' => $error]);
 			exit;
 		}
+	}
+	if (!vm_domain_xml_allowed($xml,$validationError)) {
+		$error = _($validationError ?? 'VM definition contains an unsupported host resource');
+		if (!$restoreDirectory()) $error .= '. '._('Unable to restore the VM folder');
+		echo json_encode(['error' => $error]);
+		exit;
 	}
 	// delete and create the VM
 	$lv->nvram_backup($uuid);
@@ -286,6 +313,7 @@ if (isset($_POST['updatevm'])) {
 	} else {
 		// Failure -- try to restore existing VM
 		$reply = ['error' => $lv->get_last_error()];
+		if (!$restoreDirectory()) $reply['error'] .= '. '._('Unable to restore the VM folder');
 		$old = $lv->domain_define($strXML);
 		if ($old) $lv->domain_set_autostart($old, $oldAutoStart);
 	}
@@ -1824,7 +1852,7 @@ foreach ($arrConfig['nic'] as $i => $arrNic) {
 		_(QEMU Command Line)_:</td>
 		<?$qemurows = $arrConfig['qemucmdline']=="" ? 2 : 15;?>
 		<td>
-			_(Advanced tuning options)_<br>
+			_(Existing overrides must be migrated before saving)_<br>
 			<textarea id="qemucmdline" name="qemucmdline" class="xmlqemu" rows="<?=$qemurows?>" onchange="QEMUChgCmd(this)"><?=htmlspecialchars($arrConfig['qemucmdline'])."\n".htmlspecialchars($arrConfig['qemuoverride'])?></textarea>
 		</td>
 		<td></td>
@@ -1833,9 +1861,9 @@ foreach ($arrConfig['nic'] as $i => $arrNic) {
 
 <blockquote class="inline_help">
 	<p>
-		If you need to add QEMU arguments to the XML</p>
-		Examples can be found on the Libvirt page => <a href="https://libvirt.org/kbase/qemu-passthrough-security.html " target="_blank">https://libvirt.org/kbase/qemu-passthrough-security.html</a>
+		QEMU command-line overrides cannot be saved. Keep a copy of the existing VM XML, move supported options into VM Manager fields or standard XML, then clear this field before saving.
 	</p>
+	<p>A rejected save leaves the existing VM definition unchanged.</p>
 </blockquote>
 
 <table class="timers">

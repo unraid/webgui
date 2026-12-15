@@ -167,6 +167,214 @@ class Array2XML {
 	}
 }
 
+function vm_storage_path_allowed($path, bool $allowNamedPools = false) {
+	$path = (string)$path;
+	$normalized = preg_replace('#/+#','/', $path);
+	if ($normalized === false
+		|| $normalized === ''
+		|| $normalized[0] !== '/'
+		|| str_contains($normalized,"\0")
+		|| str_contains($normalized,'/../')
+		|| str_ends_with($normalized,'/..')) return false;
+
+	if (!preg_match('#\A(/mnt/([^/]+))(?:/|$)#',$normalized,$matches)) return false;
+	$storage = $matches[2];
+	$storageRoot = $matches[1];
+	$isStandardRoot = preg_match('/\A(?:user|cache|disk[0-9]+)\z/',$storage);
+	if (in_array($storage,['disks','remotes'],true)) {
+		if (!$allowNamedPools || !preg_match('#\A(/mnt/(?:disks|remotes)/[^/]+)(?:/|$)#',$normalized,$mount)) return false;
+		$storageRoot = $mount[1];
+		$mounted = false;
+		foreach (@file('/proc/self/mountinfo',FILE_IGNORE_NEW_LINES) ?: [] as $line) {
+			$fields = explode(' ',$line);
+			$mountpoint = preg_replace_callback('/\\\\([0-7]{3})/',static fn($value) => chr(octdec($value[1])),$fields[4] ?? '');
+			if ($mountpoint === $storageRoot) {$mounted = true; break;}
+		}
+		if (!$mounted) return false;
+	} elseif (!$isStandardRoot) {
+		if (!$allowNamedPools) return false;
+		global $docroot;
+		static $pools = null;
+		$pools ??= pools_filter(@parse_ini_file("$docroot/state/disks.ini",true) ?: []);
+		if (!in_array($storage,$pools,true)) return false;
+	}
+	$root = realpath($storageRoot);
+	if ($root === false || (!$isStandardRoot && $root !== $storageRoot)) return false;
+
+	// Resolve the existing portion of the path so symlinks cannot escape the allowed root.
+	// A missing final path is still valid, but a broken symlink is rejected fail-closed.
+	$candidate = $normalized;
+	while ($candidate !== '' && $candidate !== '/') {
+		$resolved = realpath($candidate);
+		if ($resolved !== false) {
+			return $resolved === $root || strncmp($resolved,$root.'/',strlen($root)+1) === 0;
+		}
+		if (is_link($candidate)) return false;
+		$parent = dirname($candidate);
+		if ($parent === $candidate) break;
+		$candidate = $parent;
+	}
+	return false;
+}
+
+function vm_managed_path_allowed($path,$root) {
+	if (!is_string($path) || str_contains($path,"\0") || !str_starts_with($path,$root.'/')
+		|| str_contains($path,'/../') || str_ends_with($path,'/..')) return false;
+	$root = realpath($root);
+	if ($root === false) return false;
+	$candidate = $path;
+	while ($candidate !== '' && $candidate !== '/') {
+		$resolved = realpath($candidate);
+		if ($resolved !== false) return $resolved === $root || str_starts_with($resolved,$root.'/');
+		if (is_link($candidate)) return false;
+		$candidate = dirname($candidate);
+	}
+	return false;
+}
+
+function vm_device_path_allowed($path,$type,$root='/dev') {
+	if (!vm_managed_path_allowed($path,$root)) return false;
+	$resolved = realpath($path);
+	return $resolved !== false && @filetype($resolved) === $type;
+}
+
+function vm_qemu_override_error() {
+	return 'QEMU command-line overrides cannot be saved. Keep a copy of the VM XML, move supported options into VM settings or standard XML, and clear the QEMU Command Line field before saving.';
+}
+
+function vm_domain_xml_allowed($xml,&$error=null) {
+	$error = null;
+	if (!is_string($xml)) return false;
+	if ($xml === '' || strlen($xml) > 262144 || preg_match('/<!DOCTYPE|<!ENTITY/i',$xml)) return false;
+	$dom = new DOMDocument();
+	$dom->resolveExternals = false;
+	$dom->substituteEntities = false;
+	if (!@$dom->loadXML($xml, LIBXML_NONET | LIBXML_NOBLANKS)) return false;
+	$root = $dom->documentElement;
+	if (!$root || $root->localName !== 'domain') return false;
+	foreach ($dom->getElementsByTagName('*') as $node) {
+		$name = $node->localName;
+		$parent = $node->parentNode;
+		$parentName = $parent instanceof DOMElement ? $parent->localName : '';
+		if (in_array($name,['commandline','arg','env'],true) || $node->namespaceURI === 'http://libvirt.org/schemas/domain/qemu/1.0') {
+			$error = vm_qemu_override_error();
+			return false;
+		}
+		if ($name === 'hostdev' && ($parentName !== 'devices' || $node->getAttribute('mode') !== 'subsystem'
+			|| !in_array($node->getAttribute('type'),['usb','pci'],true))) return false;
+		if ($name === 'filesystem' && ($parentName !== 'devices' || $node->getAttribute('type') !== 'mount')) return false;
+		if (in_array($name,['emulator','loader','nvram'],true)) {
+			$value = trim($node->textContent);
+			if ($name === 'emulator' && $value !== '/usr/local/sbin/qemu'
+				&& !preg_match('#\A/usr/bin/qemu-system-[A-Za-z0-9._-]+\z#',$value)) return false;
+			if ($name === 'loader') {
+				if (!preg_match('#\A(/usr/share/(?:OVMF|edk2|qemu))/[A-Za-z0-9._/-]+\z#',$value,$match)
+					|| !vm_managed_path_allowed($value,$match[1])) return false;
+			}
+			if ($name === 'nvram') {
+				if ($node->hasAttribute('type') && $node->getAttribute('type') !== 'file') return false;
+				$source = null;
+				foreach ($node->childNodes as $child) if ($child instanceof DOMElement && $child->localName === 'source') {
+					if ($source !== null) return false;
+					$source = $child;
+				}
+				if ($source !== null) {
+					if ($node->getAttribute('type') !== 'file' || !$source->hasAttribute('file')) return false;
+					$value = $source->getAttribute('file');
+				}
+				if (!vm_storage_path_allowed($value,true) && !vm_managed_path_allowed($value,'/etc/libvirt/qemu/nvram')) return false;
+			}
+		}
+		if ($node->hasAttributes()) foreach ($node->attributes as $attribute) {
+			$attributeName = $attribute->localName;
+			$value = trim($attribute->value);
+			// Device names and guest mount tags are not host filesystem paths.
+			if ($attributeName === 'dev' && $name !== 'target') {
+				if ($name === 'boot' && $parentName === 'os') {
+					if (!in_array($value,['hd','fd','cdrom','network'],true)) return false;
+				} elseif ($name === 'source' && $parentName === 'disk' && $parent->getAttribute('type') === 'block') {
+					if (!vm_device_path_allowed($value,'block')) return false;
+				} elseif ($name === 'source' && $parentName === 'input' && $parent->getAttribute('type') === 'evdev') {
+					if (!vm_device_path_allowed($value,'char','/dev/input')) return false;
+				} elseif ($name === 'source' && $parentName === 'interface' && $parent->getAttribute('type') === 'direct') {
+					if (!preg_match('/\A[A-Za-z0-9_.:-]{1,15}\z/D',$value)) return false;
+				} else return false;
+			}
+			if ($attributeName === 'dir') {
+				if ($parentName !== 'filesystem' || !in_array($name,['source','target'],true)) return false;
+				if ($name === 'source' && !vm_storage_path_allowed($value,true)) return false;
+			}
+			if ($attributeName === 'path' && !($name === 'binary' && $parentName === 'filesystem'
+				&& $value === '/usr/libexec/virtiofsd')) return false;
+			if ($attributeName === 'file' && !vm_storage_path_allowed($value,true)
+				&& !($name === 'source' && $parentName === 'nvram' && $parent->getAttribute('type') === 'file'
+					&& vm_managed_path_allowed($value,'/etc/libvirt/qemu/nvram'))) return false;
+			if ($name === 'disk' && $attributeName === 'type' && !in_array($value,['file','block'],true)) return false;
+		}
+	}
+	foreach ($dom->getElementsByTagName('disk') as $disk) {
+		$source = null;
+		foreach ($disk->childNodes as $child) if ($child instanceof DOMElement && $child->localName === 'source') {$source = $child; break;}
+		if (!$source) {
+			if ($disk->getAttribute('device') !== 'cdrom') return false;
+			continue;
+		}
+		$type = $disk->getAttribute('type');
+		if ($type === 'file') {
+			if (!$source->hasAttribute('file') || !vm_storage_path_allowed($source->getAttribute('file'),true)) return false;
+		} elseif ($type === 'block') {
+			if (!$source->hasAttribute('dev') || !vm_device_path_allowed($source->getAttribute('dev'),'block')) return false;
+		} else return false;
+	}
+	return true;
+}
+
+function vm_form_storage_allowed($config,&$error=null) {
+	$error = null;
+	if (!is_array($config) || !is_array($config['domain'] ?? null)) return false;
+	if (isset($config['qemucmdline']) && (!is_string($config['qemucmdline']) || trim($config['qemucmdline']) !== '')) {
+		$error = vm_qemu_override_error();
+		return false;
+	}
+	$name = $config['domain']['name'] ?? '';
+	$uuid = $config['domain']['uuid'] ?? '';
+	if (!is_string($name) || str_contains($name,'/') || str_contains($name,"\0") || in_array($name,['.','..'],true)) return false;
+	if (!is_string($uuid) || ($uuid !== '' && !preg_match('/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/iD',$uuid))) return false;
+	foreach (['disk','media','shares','gpu','template'] as $group) {
+		if (isset($config[$group]) && !is_array($config[$group])) return false;
+	}
+	foreach ($config['disk'] ?? [] as $disk) {
+		if (!is_array($disk)) return false;
+		foreach (['image','new'] as $key) {
+			$path = $disk[$key] ?? '';
+			if (!is_string($path) || ($path !== '' && !vm_storage_path_allowed($path,true) && !vm_device_path_allowed($path,'block'))) return false;
+		}
+		foreach (['select','storage'] as $key) {
+			$storage = $disk[$key] ?? '';
+			if (!is_string($storage) || ($storage !== '' && !in_array($storage,['auto','manual','default'],true)
+				&& !vm_storage_path_allowed('/mnt/'.$storage,true))) return false;
+		}
+	}
+	$storage = $config['template']['storage'] ?? '';
+	if (!is_string($storage) || ($storage !== '' && $storage !== 'default' && !vm_storage_path_allowed('/mnt/'.$storage,true))) return false;
+	$paths = [$config['media']['cdrom'] ?? '',$config['media']['drivers'] ?? ''];
+	foreach (['shares'=>'source','gpu'=>'rom'] as $group => $key) foreach ($config[$group] ?? [] as $item) {
+		if (!is_array($item)) return false;
+		$paths[] = $item[$key] ?? '';
+	}
+	foreach ($paths as $path) if (!is_string($path) || ($path !== '' && !vm_storage_path_allowed($path,true))) return false;
+	return true;
+}
+
+function vm_updated_domain_xml($xml,$config,$prepareNvram=true) {
+	global $lv;
+	$existing = custom::createArray('domain',$xml);
+	$updated = custom::createArray('domain',$lv->config_to_xml($config,false,$prepareNvram));
+	array_update_recursive($existing,$updated);
+	$merged = array_replace_recursive($existing,$updated);
+	return $lv->appendqemucmdline(custom::createXML('domain',$merged)->saveXML(),$config['qemucmdline'] ?? '');
+}
+
 	$docroot ??= ($_SERVER['DOCUMENT_ROOT'] ?: '/usr/local/emhttp');
 	require_once "$docroot/plugins/dynamix.vm.manager/include/libvirt.php";
 	require_once "$docroot/webGui/include/Custom.php";
@@ -2793,6 +3001,7 @@ function addtemplatexml($post) {
 	global $templateslocation,$lv,$config;
 	$savedtemplates = json_decode(file_get_contents($templateslocation),true);
 	if (isset($post['xmldesc'])) {
+		if (!vm_domain_xml_allowed($post['xmldesc'],$validationError)) return ['error' => _($validationError ?? 'VM definition contains an unsupported host resource')];
 		$data = explode("\n",$post['xmldesc']);
 		foreach ($data as $k => $line) {
 			if (strpos($line,"uuid")) unset($data[$k]);
@@ -3105,11 +3314,48 @@ function get_vm_ip($dom) {
 	return $myIP;
 }
 
+function vm_manager_storage_path($storage="default") {
+	global $docroot, $domain_cfg;
+
+	if ($storage === "default") {
+		$path = $domain_cfg['DOMAINDIR'] ?? '';
+	} else {
+		if (!is_string($storage) || $storage === '' || $storage === '.' || $storage === '..' || strpbrk($storage, "/\\\0") !== false) return false;
+
+		$storageDisks = @parse_ini_file("$docroot/state/disks.ini", true) ?: [];
+		$disk = $storageDisks[$storage] ?? [];
+		$isArrayDisk = preg_match('/\Adisk[0-9]+\z/', $storage) && data_only($disk) && !empty($disk['device']);
+		if (!$isArrayDisk && !in_array($storage, pools_filter($storageDisks), true)) return false;
+		$path = "/mnt/$storage/";
+	}
+
+	return $path !== '' ? transpose_user_path($path) : false;
+}
+
+function vm_manager_filesystem_type($path) {
+	$process = proc_open(
+		['stat', '-f', '-c', '%T', $path],
+		[
+			0 => ['pipe', 'r'],
+			1 => ['pipe', 'w'],
+			2 => ['file', '/dev/null', 'w'],
+		],
+		$pipes
+	);
+	if (!is_resource($process)) return '';
+
+	fclose($pipes[0]);
+	$fstype = stream_get_contents($pipes[1]);
+	fclose($pipes[1]);
+	$status = proc_close($process);
+
+	return $status === 0 ? trim($fstype) : '';
+}
+
 function check_zfs_name($zfsname, $storage="default") {
-	global $lv,$domain_cfg;
-	if ($storage == "default") $storage = $domain_cfg['DOMAINDIR']; else $storage = "/mnt/$storage/";
-	$storage=transpose_user_path($storage);
-	$fstype = trim(shell_exec(" stat -f -c '%T' $storage"));
+	$storage = vm_manager_storage_path($storage);
+	if ($storage === false) return false;
+	$fstype = vm_manager_filesystem_type($storage);
 	#Check if ZFS.
 	$allowed_chars = "/^[A-Za-z0-9][A-Za-z0-9\-_.: ]*$/";
 	if ($fstype == "zfs" && !preg_match($allowed_chars, $zfsname)) {
@@ -3120,11 +3366,8 @@ function check_zfs_name($zfsname, $storage="default") {
 }
 
 function get_storage_fstype($storage="default") {
-	global $domain_cfg;
-	if ($storage == "default") $storage = $domain_cfg['DOMAINDIR']; else $storage = "/mnt/$storage/";
-	$storage=transpose_user_path($storage);
-	$fstype = trim(shell_exec(" stat -f -c '%T' $storage"));
-	return $fstype;
+	$storage = vm_manager_storage_path($storage);
+	return $storage === false ? false : vm_manager_filesystem_type($storage);
 }
 
 function getFilesystemAndReflinkMode(string $filePath): array {

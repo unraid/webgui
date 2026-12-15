@@ -90,6 +90,12 @@ class Libvirt {
 
 	function create_disk_image($disk, $vmname='', $diskid=1) {
 		$arrReturn = [];
+		foreach (['image','new'] as $key) {
+			$path = $disk[$key] ?? '';
+			if (!is_string($path) || ($path !== '' && !vm_storage_path_allowed($path,true) && !vm_device_path_allowed($path,'block'))) {
+				return ['error'=>'Disk image contains an unsupported host path'];
+			}
+		}
 		if (!empty($disk['size'])) {
 			$disk['size'] = str_replace(["KB","MB","GB","TB","PB"], ["K","M","G","T","P"], strtoupper($disk['size']));
 		}
@@ -156,29 +162,14 @@ class Libvirt {
 					// 'new' is a folder and already exists, append vmname folder
 					$strImgFolder .= preg_replace('((^\.)|\/|(\.$))', '_', $vmname).'/';
 				}
-				// create folder if needed
-				if (!is_dir($strImgFolder)) {
-					#mkdir($strImgFolder, 0777, true);
-					my_mkdir($strImgFolder, 0777, true);
-					#chown($strImgFolder, 'nobody');
-					#chgrp($strImgFolder, 'users');
-				}
-				$this->set_folder_nodatacow($strImgFolder);
 				$strExt = ($disk['driver'] == 'raw') ? 'img' : $disk['driver'];
 				$strImgPath = $strImgFolder.'vdisk'.$diskid.'.'.$strExt;
 			} else {
 				// 'new' is a file
-				// create parent folder if needed
-				if (!is_dir($path_parts['dirname'])) {
-					#mkdir($path_parts['dirname'], 0777, true);
-					my_mkdir($path_parts['dirname'], 0777, true);
-					#chown($path_parts['dirname'], 'nobody');
-					#chgrp($path_parts['dirname'], 'users');
-				}
-				$this->set_folder_nodatacow($path_parts['dirname']);
 				$strExt = ($disk['driver'] == 'raw') ? 'img' : $disk['driver'];
 				$strImgPath = $path_parts['dirname'].'/vdisk'.$diskid.'.'.$strExt;
 			}
+			if (!vm_storage_path_allowed($strImgPath,true)) return ['error'=>'Disk image contains an unsupported host path'];
 			if (is_file($strImgPath)) {
 				$json_info = getDiskImageInfo($strImgPath);
 				$disk['driver'] = $json_info['format'];
@@ -186,18 +177,18 @@ class Libvirt {
 			} else {
 				$strImgRawLocationPath = $strImgPath;
 				if (!empty($disk['storage']) && !empty($disk['select']) && $disk['select'] == 'auto' && $disk['storage'] != "default") $disk['select'] = $disk['storage'];
-				if (!empty($disk['select']) && (!in_array($disk['select'], ['auto', 'manual'])) && (is_dir('/mnt/'.$disk['select']))) {
-					// Force qemu disk creation to happen directly on either cache/disk1/disk2 ect based on dropdown selection
-					$strImgRawLocationPath = str_replace('/mnt/user/', '/mnt/'.$disk['select'].'/', $strImgPath);
-					// create folder if needed
-					$strImgRawLocationParent = dirname($strImgRawLocationPath);
-					if (!is_dir($strImgRawLocationParent)) {
-						#mkdir($strImgRawLocationParent, 0777, true);
-						my_mkdir($strImgRawLocationParent, 0777, true);
-						#chown($strImgRawLocationParent, 'nobody');
-						#chgrp($strImgRawLocationParent, 'users');
+				if (!empty($disk['select']) && !in_array($disk['select'],['auto','manual'])) {
+					$selectedRoot = '/mnt/'.$disk['select'];
+					$strImgRawLocationPath = str_replace('/mnt/user/',$selectedRoot.'/',$strImgPath);
+					if (!vm_storage_path_allowed($selectedRoot,true) || !vm_managed_path_allowed($strImgRawLocationPath,$selectedRoot)) {
+						return ['error'=>'Disk image destination is outside the selected storage'];
 					}
-					$this->set_folder_nodatacow($strImgRawLocationParent);
+				}
+				if (!vm_storage_path_allowed($strImgRawLocationPath,true)) return ['error'=>'Disk image contains an unsupported host path'];
+				if (file_exists($strImgRawLocationPath) || is_link($strImgRawLocationPath)) return ['error'=>'A disk image already exists at the selected destination'];
+				foreach (array_unique([dirname($strImgPath),dirname($strImgRawLocationPath)]) as $directory) {
+					if (!is_dir($directory)) my_mkdir($directory,0777,true);
+					$this->set_folder_nodatacow($directory);
 				}
 				$strLastLine = exec("qemu-img create -q -f ".escapeshellarg($disk['driver'])." ".escapeshellarg($strImgRawLocationPath)." ".escapeshellarg($disk['size'])." 2>&1", $output, $return_value);
 				if (is_file($strImgPath)) {
@@ -241,7 +232,7 @@ class Libvirt {
 		return $arrReturn;
 	}
 
-	function config_to_xml($config, $vmclone=false) {
+	function config_to_xml($config, $vmclone=false, $prepareNvram=true) {
 		$domain = $config['domain'];
 		$media = $config['media'];
 		$nics = $config['nic'];
@@ -274,12 +265,12 @@ class Libvirt {
 		$osbootdev = '';
 		if (!empty($domain['ovmf'])) {
 			if ($domain['ovmf'] == 1) {
-				if (!is_file('/etc/libvirt/qemu/nvram/'.$uuid.'_VARS-pure-efi.fd')) {
+				if ($prepareNvram && !is_file('/etc/libvirt/qemu/nvram/'.$uuid.'_VARS-pure-efi.fd')) {
 					// Create a new copy of OVMF VARS for this VM
 					mkdir('/etc/libvirt/qemu/nvram/', 0777, true);
 					copy('/usr/share/qemu/ovmf-x64/OVMF_VARS-pure-efi.fd', '/etc/libvirt/qemu/nvram/'.$uuid.'_VARS-pure-efi.fd');
 				}
-				if (is_file('/etc/libvirt/qemu/nvram/'.$uuid.'_VARS-pure-efi-tpm.fd')) {
+				if ($prepareNvram && is_file('/etc/libvirt/qemu/nvram/'.$uuid.'_VARS-pure-efi-tpm.fd')) {
 					// Delete OVMF-TPM VARS for this VM if found
 					unlink('/etc/libvirt/qemu/nvram/'.$uuid.'_VARS-pure-efi-tpm.fd');
 				}
@@ -288,12 +279,12 @@ class Libvirt {
 				if ($domain['usbboot'] == 'Yes') $osbootdev = "<boot dev='fd'/>";
 			}
 			if ($domain['ovmf'] == 2) {
-				if (!is_file('/etc/libvirt/qemu/nvram/'.$uuid.'_VARS-pure-efi-tpm.fd')) {
+				if ($prepareNvram && !is_file('/etc/libvirt/qemu/nvram/'.$uuid.'_VARS-pure-efi-tpm.fd')) {
 					// Create a new copy of OVMF VARS for this VM
 					mkdir('/etc/libvirt/qemu/nvram/', 0777, true);
 					copy('/usr/share/qemu/ovmf-x64/OVMF_VARS-pure-efi-tpm.fd', '/etc/libvirt/qemu/nvram/'.$uuid.'_VARS-pure-efi-tpm.fd');
 				}
-				if (is_file('/etc/libvirt/qemu/nvram/'.$uuid.'_VARS-pure-efi.fd')) {
+				if ($prepareNvram && is_file('/etc/libvirt/qemu/nvram/'.$uuid.'_VARS-pure-efi.fd')) {
 					// Delete OVMF VARS for this VM if found
 					unlink('/etc/libvirt/qemu/nvram/'.$uuid.'_VARS-pure-efi.fd');
 				}
@@ -1015,8 +1006,17 @@ class Libvirt {
 	}
 
 	function domain_new($config) {
+		if (!vm_form_storage_allowed($config,$validationError)) {
+			$this->last_error = $validationError ?? 'VM definition contains an unsupported host resource';
+			return false;
+		}
 		# Set storage for disks.
 		foreach ($config['disk'] as $i => $disk) { $config['disk'][$i]['storage'] = $config['template']['storage'];}
+		$preview = $this->appendqemucmdline($this->config_to_xml($config,false,false),$config['qemucmdline'] ?? '');
+		if (!vm_domain_xml_allowed($preview,$validationError)) {
+			$this->last_error = $validationError ?? 'VM definition contains an unsupported host resource';
+			return false;
+		}
 		// attempt to create all disk images if needed
 		$diskcount = 0;
 		if (!empty($config['disk'])) {
@@ -1036,6 +1036,10 @@ class Libvirt {
 		$strXML = $this->config_to_xml($config);
 		$qemucmdline = $config['qemucmdline'];
 		$strXML = $this->appendqemucmdline($strXML,$qemucmdline);
+		if (!vm_domain_xml_allowed($strXML,$validationError)) {
+			$this->last_error = $validationError ?? 'VM definition contains an unsupported host resource';
+			return false;
+		}
 		// Start the VM now if requested
 		if (!empty($config['domain']['startnow'])) {
 			$tmp = libvirt_domain_create_xml($this->conn, $strXML);
