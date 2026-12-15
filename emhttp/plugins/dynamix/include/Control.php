@@ -155,7 +155,7 @@ case 'upload':
   $newUpload = $uploadId === '' && $start === 0;
   if ($newUpload) {
     $file = valid_upload_target(rawurldecode($_POST['file'] ?? $_GET['file'] ?? ''));
-    if (!$file || $total < 0) die('stop');
+    if (!$file || $total < 0) die('error:target');
     $info = pathinfo($file); $n = 0;
     while (file_exists($file) || is_link($file)) $file = $info['dirname'].'/'.preg_replace('/ \(\d+\)$/','',$info['filename']).' ('.++$n.')'.($info['extension'] ? '.'.$info['extension'] : '');
     $handle = @fopen($file,'x+b');
