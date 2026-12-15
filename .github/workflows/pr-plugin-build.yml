@@ -98,22 +98,22 @@ jobs:
           [ -n "$runtime_tag" ] || { echo "No stable preview runtime for $BASE_BRANCH" >&2; exit 1; }
           BASE_SHA=$(git rev-parse "$runtime_tag^{commit}")
           echo "Preview runtime baseline: $runtime_tag ($BASE_SHA)"
-
-          # Selected Docker callers may use a helper added after the stable
-          # runtime. Include its file when packaging those callers so the
-          # preview does not depend on another preview being installed first.
+          # Keep shared file-manager dialogs with their selected caller.
+          dialogs=emhttp/plugins/dynamix/include/Templates.php
+          if grep -Fxq emhttp/plugins/dynamix/Browse.page changed_files.txt &&
+             ! git diff --quiet "$BASE_SHA" HEAD -- "$dialogs"; then
+            printf '%s\n' "$dialogs" >> changed_files.txt
+          fi
+          # Keep the Docker environment helper with either selected caller.
           docker_helper=emhttp/plugins/dynamix.docker.manager/include/Helpers.php
           for caller in emhttp/plugins/dynamix.docker.manager/include/CreateDocker.php emhttp/plugins/dynamix.docker.manager/scripts/update_container; do
-            if grep -Fxq "$caller" changed_files.txt && grep -q 'docker_env_option(' "$caller"; then
-              [ -f "$docker_helper" ] || { echo "Missing Docker environment helper" >&2; exit 1; }
-              if ! git diff --quiet "$BASE_SHA" HEAD -- "$docker_helper"; then
-                printf '%s\n' "$docker_helper" >> changed_files.txt
-              fi
+            if grep -Fxq "$caller" changed_files.txt &&
+               git show "HEAD:$caller" | grep -F docker_env_option > /dev/null &&
+               ! git diff --quiet "$BASE_SHA" HEAD -- "$docker_helper"; then
+              printf '%s\n' "$docker_helper" >> changed_files.txt
             fi
           done
-          sort -u changed_files.txt > changed_files.tmp
-          mv changed_files.tmp changed_files.txt
-
+          LC_ALL=C sort -u changed_files.txt -o changed_files.txt
           # Payload layout:
           #   build/pr.patch          unified diff of all changed TEXT files (system-relative paths)
           #   build/binary/<path>     whole copies of changed BINARY files (cannot be diffed)
