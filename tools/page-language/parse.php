@@ -61,11 +61,11 @@ function parsePage(string $source): array
     $bodyStart = $separator === false ? null : $separator + strlen("\n---\n");
 
     // parse_ini_string silently drops bare lines. Check their shape first.
-    // Double-quoted INI values can span multiple lines.
+    // Quoted INI values can span multiple lines.
     $entry = <<<'REGEX'
 ~\G\h*(?:
     [;\#][^\n]*
-    | (?<key>[A-Za-z_][\w.-]*)\h*=\h*(?<value>"(?:\\.|[^"\\])*"[^\n]*|[^"\n][^\n]*)?
+    | (?<key>[A-Za-z_][\w.-]*)\h*=\h*(?<value>"(?:\\.|[^"\\])*"[^\n]*|'[^']*'[^\n]*|[^"'\h\n][^\n]*)?
 )?\h*(?:\r?\n|\z)~x
 REGEX;
     $directives = [];
@@ -95,8 +95,8 @@ REGEX;
         if (isset($match['key'])) {
             [$name, $start] = $match['key'];
             $keyEnd = $start + strlen($name);
-            $valueStart = $match['value'][1] ?? $keyEnd;
             $directiveEnd = $offset + strlen(rtrim($match[0][0], "\r\n"));
+            $valueStart = $match['value'][1] ?? $directiveEnd;
             if (isset($byName[$name])) {
                 $diagnostics[] = pageDiagnostic('duplicate-directive', "The last $name directive is used.", $start, $keyEnd, 'warning');
             }

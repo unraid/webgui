@@ -45,7 +45,7 @@ class StaticAnalysisTest(unittest.TestCase):
         (self.root / "removed.php").unlink()
         (self.root / "template-link.php").symlink_to("missing-target")
         self.write("Menu.page", 'Type="xmenu"\nTabs="true"\n')
-        self.write("Template.page-", 'Title="A\nmultiline title"\nCond="isset($var[\'value\'])"\n---\n<? exit(99); ?>\n')
+        self.write("Template.page-", "Title='A\nmultiline title'\nCond=\"isset($var['value'])\"\n---\n<? exit(99); ?>\n")
         self.write("module.js", "export const ok = true;\nthrow new Error('do not execute');\n")
         self.write("warning.sh", '#!/bin/bash\necho "$unassigned_variable"\n')
 

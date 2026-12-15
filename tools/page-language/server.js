@@ -132,7 +132,9 @@ connection.onCompletion(async ({ textDocument, position }) => {
     if (!prefix) return [];
     const result = await analyze(analysis);
     if (analyses.get(document.uri) !== analysis || result.error) return [];
-    if (result.bodyStart !== null && Buffer.byteLength(text.slice(0, offset)) >= result.bodyStart) return [];
+    const byteOffset = Buffer.byteLength(text.slice(0, offset));
+    if (result.bodyStart !== null && byteOffset >= result.bodyStart) return [];
+    if (result.directives.some(({ valueStart, end }) => byteOffset >= valueStart && byteOffset <= end)) return [];
     const suffix = /^[\w.-]*/.exec(text.slice(offset))[0];
     const end = offset + suffix.length;
     const hasAssignment = /^[ \t]*=/.test(text.slice(end));

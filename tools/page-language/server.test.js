@@ -67,6 +67,17 @@ test('checks unsaved templates and serves page language features over LSP', { ti
     const closed = nextDiagnostics();
     await client.sendNotification('textDocument/didClose', { textDocument });
     assert.deepEqual(await closed, { uri, diagnostics: [] });
+
+    const multiline = nextDiagnostics();
+    await client.sendNotification('textDocument/didOpen', {
+        textDocument: { uri, languageId: 'unraid-page', version: 1, text: 'Title=\'🧩\nTit\nlast\'\nMenu="first\nMen\nlast"\n' },
+    });
+    assert.deepEqual(await multiline, { uri, version: 1, diagnostics: [] });
+    const titleItems = await completion({ line: 0, character: 5 });
+    assert.equal(titleItems.find(item => item.label === 'Title').textEdit.newText, 'Title');
+    assert.deepEqual(await completion({ line: 1, character: 3 }), []);
+    assert.deepEqual(await completion({ line: 4, character: 3 }), []);
+
     await client.sendRequest('shutdown');
     await client.sendNotification('exit');
     assert.deepEqual(await exit, [0, null]);
