@@ -4,7 +4,7 @@
     <Variables>
       <Variable Help="Enter your client key from [a href='https://web.signalgrid.co/' target='_blank'][u]Signalgrid[/u]." Desc="Client Key" Default="">CLIENT_KEY</Variable>
       <Variable Help="Enter the token for the channel that should receive notifications." Desc="Channel Token" Default="">CHANNEL</Variable>
-      <Variable Help="Enter yes for critical delivery of alerts only. Requires Signalgrid Pro and permission on the device." Desc="Critical Alerts (yes/no)" Default="no">CRITICAL_ALERTS</Variable>
+      <Variable Help="Enter yes for critical delivery of alerts only. Requires a Signalgrid Single or Teams subscription and device permission." Desc="Critical Alerts (yes/no)" Default="no">CRITICAL_ALERTS</Variable>
       <Variable Help="Select the fields to include in the notification title." Desc="Notification Title" Default="$SUBJECT">TITLE</Variable>
       <Variable Help="Select the fields to include in the notification body." Desc="Notification Message" Default="$DESCRIPTION">MESSAGE</Variable>
     </Variables>
