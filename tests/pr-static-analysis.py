@@ -52,8 +52,8 @@ class StaticAnalysisTest(unittest.TestCase):
         result = self.analyze()
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("| Page metadata | 2 | 0 | 0 |", result.stdout)
-        self.assertIn("| PHP syntax | 2 | 0 | 0 |", result.stdout)
+        self.assertIn("| Page validation | 2 | 0 | 0 |", result.stdout)
+        self.assertIn("| PHP syntax | 0 | 0 | 0 |", result.stdout)
         self.assertIn("| ShellCheck | 2 | 0 | 1 |", result.stdout)
         self.assertIn("::warning file=warning.sh,line=2,title=ShellCheck::SC2154", result.stdout)
         self.assertIn("| JavaScript syntax | 1 | 0 | 0 |", (self.root / "summary").read_text())
@@ -70,9 +70,9 @@ class StaticAnalysisTest(unittest.TestCase):
 
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         for file, line, check in (
-            ("Bad header.page", 2, "Page metadata"),
-            ("Bad condition.page", 2, "Page metadata"),
-            ("Bad template.page-", 3, "PHP syntax"),
+            ("Bad header.page", 2, "Page validation"),
+            ("Bad condition.page", 2, "Page validation"),
+            ("Bad template.page-", 3, "Page validation"),
             ("php tool", 2, "PHP syntax"),
             ("bad%2C module.js", 1, "JavaScript syntax"),
             ("old-shell", 4, "ShellCheck"),

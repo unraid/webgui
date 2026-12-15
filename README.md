@@ -28,8 +28,8 @@ The job summary shows how many files each check covered.
 
 | Check | Coverage | Fails the job on |
 | --- | --- | --- |
-| PHP syntax | `.php`, `.page`, `.page-`, and PHP shebang scripts. Short tags are enabled. | PHP parse or compile errors. |
-| Page metadata | Unraid INI headers and PHP `Cond` expressions. Header-only pages are valid. A page with a body needs the `---` separator on its own line. | Invalid headers or condition expressions. |
+| PHP syntax | `.php` files and PHP shebang scripts. Short tags are enabled. | PHP parse or compile errors. |
+| Page validation | `.page` and `.page-` files. Checks INI headers, `Cond` expressions, and embedded PHP. | Invalid headers, condition expressions, or embedded PHP. Duplicate directives appear as warnings. |
 | JavaScript syntax | Standalone `.js`, `.mjs`, and `.cjs` files. | JavaScript parse errors. |
 | ShellCheck | `.sh` and shell shebang scripts. Existing findings are matched against the target baseline, including across renames. | New ShellCheck errors. New warnings appear as annotations. |
 
@@ -44,3 +44,25 @@ Use your PR's target branch for `--base`. The command checks tracked changes
 against the merge base and includes staged and unstaged edits. Stage a new file
 to include it. Run the preview plugin on an Unraid server for runtime coverage,
 including JavaScript generated inside PHP templates.
+
+### Page language server
+
+The page language server shows diagnostics as you edit `.page` and `.page-`
+files. It also provides directive completions and a document outline. CI uses
+the same parser. It follows `PageBuilder`'s `---` separator and accepts
+header-only pages. PHP in a page body is compiled for linting without running
+the template.
+
+With PHP 8.4 and npm on `PATH`, run these commands from the repository root to
+open the extension in a VS Code development window.
+
+```sh
+npm ci --prefix tools/page-language --ignore-scripts
+code --extensionDevelopmentPath="$PWD/tools/page-language" "$PWD"
+```
+
+If VS Code cannot find PHP, set the user setting `unraidPage.phpPath` to the PHP
+CLI executable and reload the window. The language server also supports other
+editors over standard input and output. Associate both page extensions with
+`node tools/page-language/server.js --stdio` using the repository's absolute
+path to `server.js`.

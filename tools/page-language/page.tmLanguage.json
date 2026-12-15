@@ -1,0 +1,23 @@
+{
+  "scopeName": "text.unraid-page",
+  "patterns": [
+    {
+      "begin": "\\A",
+      "end": "^(---)$",
+      "endCaptures": { "1": { "name": "punctuation.separator.unraid-page" } },
+      "patterns": [
+        { "match": "^\\s*[;#].*$", "name": "comment.line.unraid-page" },
+        {
+          "match": "^\\s*([A-Za-z_][\\w.-]*)(\\s*)(=)",
+          "captures": {
+            "1": { "name": "entity.other.attribute-name.unraid-page" },
+            "3": { "name": "keyword.operator.assignment.unraid-page" }
+          }
+        },
+        { "begin": "\"", "end": "\"", "name": "string.quoted.double.unraid-page", "patterns": [{ "match": "\\\\.", "name": "constant.character.escape.unraid-page" }] },
+        { "begin": "'", "end": "'", "name": "string.quoted.single.unraid-page" }
+      ]
+    },
+    { "include": "text.html.php" }
+  ]
+}

@@ -12,8 +12,8 @@ import subprocess
 import sys
 
 
-PAGE_CHECK = Path(__file__).resolve().with_name("check-page.php")
-CHECKS = ("PHP syntax", "Page metadata", "JavaScript syntax", "ShellCheck")
+PAGE_CHECK = Path(__file__).resolve().parents[2] / "tools/page-language/parse.php"
+CHECKS = ("PHP syntax", "Page validation", "JavaScript syntax", "ShellCheck")
 SHEBANG = re.compile(rb"^#!\s*(?:\S*/)?(?:env\s+(?:-S\s+)?)?(php|bash|sh|dash|ksh)\b")
 
 
@@ -84,8 +84,9 @@ def page_errors(source):
     result = subprocess.run(["php", str(PAGE_CHECK)], input=source, capture_output=True)
     if result.returncode:
         raise RuntimeError(result.stderr.decode(errors="replace").strip() or "Page checker could not run")
-    for item in json.loads(result.stdout):
-        yield "error", item["line"], item["message"]
+    for item in json.loads(result.stdout)["diagnostics"]:
+        line = source.count(b"\n", 0, item["start"]) + 1
+        yield item["severity"], line, item["message"]
 
 
 def report(level, path, line, check, message):
@@ -110,8 +111,8 @@ def run(base):
         is_page = path.suffix in (".page", ".page-")
         checks = []
         if is_page:
-            checks.append(("Page metadata", page_errors(path.read_bytes())))
-        if is_page or path.suffix == ".php" or language == "php":
+            checks.append(("Page validation", page_errors(path.read_bytes())))
+        if path.suffix == ".php" or language == "php":
             checks.append(("PHP syntax", syntax_errors("PHP syntax", path)))
         if path.suffix in (".js", ".mjs", ".cjs"):
             checks.append(("JavaScript syntax", syntax_errors("JavaScript syntax", path)))
