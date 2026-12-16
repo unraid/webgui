@@ -58,7 +58,6 @@ case 'load':
       $img = @imagecreatefrompng($initialUpload);
       if ($img) {
         $result = imagepng($img,$verifiedPNG);
-        imagedestroy($img);
       } else {
         $result = false;
       }

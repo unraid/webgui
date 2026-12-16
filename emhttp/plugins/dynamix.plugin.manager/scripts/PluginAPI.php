@@ -31,7 +31,6 @@ function download_url($url, $path = "") {
 		CURLOPT_FOLLOWLOCATION => true
 	]);
 	$out = curl_exec($ch);
-	curl_close($ch);
 	if ( $path ) file_put_contents($path,$out);
 	return $out ?: false;
 }

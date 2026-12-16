@@ -96,7 +96,6 @@ class DockerTemplates {
 		curl_setopt($ch, CURLOPT_REFERER, "");
 		curl_setopt($ch, CURLOPT_FAILONERROR, true);
 		$out = curl_exec($ch) ?: false;
-		curl_close($ch);
 		if ($path && $out) file_put_contents($path,$out); elseif ($path) @unlink($path);
 		return $out;
 	}
@@ -506,7 +505,6 @@ class DockerUpdate{
 		curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
 		curl_setopt($ch, CURLOPT_REFERER, "");
 		$out = curl_exec($ch) ?: false;
-		curl_close($ch);
 		if ($path && $out) file_put_contents($path,$out); elseif ($path) @unlink($path);
 		return $out;
 	}
@@ -523,7 +521,6 @@ class DockerUpdate{
 		curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
 		curl_setopt($ch, CURLOPT_REFERER, "");
 		$out = curl_exec($ch) ?: false;
-		curl_close($ch);
 		if ($path && $out) file_put_contents($path,$out); elseif ($path) @unlink($path);
 		return $out;
 	}

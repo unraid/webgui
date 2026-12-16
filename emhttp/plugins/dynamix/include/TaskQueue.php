@@ -192,7 +192,6 @@ function task_channel_delete($id) {
     CURLOPT_RETURNTRANSFER   => 1,
   ]);
   curl_exec($com);
-  curl_close($com);
 }
 
 // all tasks, oldest first (FIFO by creation time, id breaks ties)
