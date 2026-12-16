@@ -215,6 +215,8 @@ function postToXML($post, $setOwnership=false) {
   return $dom->saveXML();
 }
 
+class DockerTemplateSelectionException extends RuntimeException {}
+
 // Configuration values must not change silently when template security filtering runs.
 class DockerTemplateValueException extends RuntimeException {
   public function __construct(public readonly array $fields) {

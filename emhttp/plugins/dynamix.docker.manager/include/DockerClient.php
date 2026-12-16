@@ -286,15 +286,21 @@ class DockerTemplates {
 		return null;
 	}
 
-	public function getUserTemplate($Container) {
+	public function getUserTemplate($Container, $requireUnique=false) {
+		$match = false;
 		foreach ($this->getTemplates('user') as $file) {
 			$doc = new DOMDocument('1.0', 'utf-8');
 			$contents = file_get_contents($file['path']);
 			if ($contents === false || $contents === '' || !$doc->loadXML($contents)) continue;
 			$Name = $doc->getElementsByTagName('Name')->item(0)->nodeValue??'';
-			if ($Name==$Container) return $file['path'];
+			if ($Name !== (string)$Container) continue;
+			if (!$requireUnique) return $file['path'];
+			if ($match !== false) {
+				throw new DockerTemplateSelectionException($Container.': '._('Multiple saved templates match this container. Keep only the intended template before updating or rebuilding.'));
+			}
+			$match = $file['path'];
 		}
-		return false;
+		return $match;
 	}
 
 	private function getControlURL(&$ct, $myIP, $WebUI) {

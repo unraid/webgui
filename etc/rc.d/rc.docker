@@ -345,8 +345,11 @@ netrestore_connect(){
 
   if [[ -n ${REBUILD_CONTAINERS[$CONTAINER]} && ${PRIMARY_NETWORK[$CONTAINER]} == $NETWORK ]]; then
     log "rebuild container $CONTAINER"
-    if OUT=$(/usr/local/emhttp/plugins/dynamix.docker.manager/scripts/rebuild_container "$CONTAINER" 2>&1); then
-      unset REBUILD_CONTAINERS[$CONTAINER]
+    local REBUILD_ARGS=("$CONTAINER")
+    [[ -n ${ORIGINAL_NETWORK[$CONTAINER]} ]] &&
+      REBUILD_ARGS+=("$NETWORK" "${ORIGINAL_NETWORK[$CONTAINER]}" "${MIGRATION_TEMPLATE[$CONTAINER]}")
+    unset 'REBUILD_CONTAINERS[$CONTAINER]'
+    if OUT=$(rebuild_network_container "${REBUILD_ARGS[@]}" 2>&1); then
       return 0
     fi
     log "failed to rebuild container $CONTAINER: $OUT"
@@ -401,6 +404,10 @@ netrestore_connect(){
   fi
 }
 
+rebuild_network_container(){
+  /usr/local/emhttp/plugins/dynamix.docker.manager/scripts/rebuild_container "$@"
+}
+
 container_add_route(){
   local CT=($(docker inspect --format='{{.State.Pid}} {{.NetworkSettings.Networks}}' $1))
   local PID=${CT[0]}
@@ -416,6 +423,7 @@ container_add_route(){
 }
 
 docker_network_start(){
+  local NETWORK_STATUS=0
   log "Starting network..."
   # ensure br_netfilter modules is loaded, re: https://github.com/moby/moby/issues/48948
   modprobe br_netfilter
@@ -441,33 +449,34 @@ docker_network_start(){
   done <<< $(ls --indicator-style=none $SYSTEM | grep -P '^(bond|eth|wlan)[0-9]+')
   if ! docker_running; then return 1; fi
   # get container settings for custom networks to reconnect later
-  declare -A NETRESTORE PRIMARY_NETWORK REBUILD_CONTAINERS USED_SUBNETS4 USED_SUBNETS6 RESTORED_NETWORKS
+  declare -A NETRESTORE PRIMARY_NETWORK ORIGINAL_NETWORK MIGRATION_TEMPLATE REBUILD_CONTAINERS USED_SUBNETS4 USED_SUBNETS6 RESTORED_NETWORKS
   for CONTAINER in $(docker container ls -a --format='{{.Names}}'); do
     XMLFILE=$(docker_user_template "$CONTAINER")
+    MY_NETWORK= MY_IP= MY_MAC= XML_MAC= TEMPLATE_MAC= CUSTOM_PRIMARY=
     if [[ -f $XMLFILE ]]; then
       REBUILD=
       MAIN=
-      # update custom network reference (if changed)
-      for NIC in $NICS; do
-        [[ ${NIC:0:3} == eth ]] && NIC=$(active $NIC)
-        X=${NIC//[^0-9]/}
-        REF=$(grep -Pom1 "<Network>\K(br|bond|eth|wlan)$X" "$XMLFILE")
-        if [[ $X == 0 ]] && ! carrier $NIC 1; then
-          continue
-        fi
-        [[ $X == 0 && $NIC != wlan0 ]] && MAIN=$NIC
-        [[ $NIC == wlan0 && -n $MAIN ]] && continue
-        if [[ -n $REF && $REF != $NIC ]]; then
-          sed -ri "s/<Network>(br|bond|eth|wlan)$X(\.[0-9]+)?<\/Network>/<Network>$NIC\2<\/Network>/" "$XMLFILE"
-          REBUILD=1
-        fi
-      done
-      MY_NETWORK= MY_IP= MY_MAC= XML_MAC= TEMPLATE_MAC= CUSTOM_PRIMARY=
       while read_dom; do
         [[ $ENTITY == Network ]] && MY_NETWORK=$CONTENT
         [[ $ENTITY == MyIP ]] && MY_IP=${CONTENT// /,} && MY_IP=$(echo "$MY_IP" | tr -s "," ";")
         [[ $ENTITY == MyMAC ]] && XML_MAC=${CONTENT// /}
       done <"$XMLFILE"
+      # Save changed network references only after the rebuild succeeds.
+      for NIC in $NICS; do
+        [[ ${NIC:0:3} == eth ]] && NIC=$(active $NIC)
+        X=${NIC//[^0-9]/}
+        if [[ $X == 0 ]] && ! carrier $NIC 1; then
+          continue
+        fi
+        [[ $X == 0 && $NIC != wlan0 ]] && MAIN=$NIC
+        [[ $NIC == wlan0 && -n $MAIN ]] && continue
+        if [[ $MY_NETWORK =~ ^(br|bond|eth|wlan)$X(\.[0-9]+)?$ && ${BASH_REMATCH[1]}$X != "$NIC" ]]; then
+          [[ -n ${ORIGINAL_NETWORK[$CONTAINER]} ]] || ORIGINAL_NETWORK[$CONTAINER]=$MY_NETWORK
+          MIGRATION_TEMPLATE[$CONTAINER]=$XMLFILE
+          MY_NETWORK=$NIC${BASH_REMATCH[2]}
+          REBUILD=1
+        fi
+      done
       # only restore valid networks
       if [[ -n $MY_NETWORK ]]; then
         [[ $MY_NETWORK =~ ^(br|bond|eth|wlan)[0-9]+(\.[0-9]+)?$ ]] && CUSTOM_PRIMARY=1
@@ -487,7 +496,7 @@ docker_network_start(){
     USER_NETWORKS=$(docker inspect --format='{{range $key,$value:=.NetworkSettings.Networks}}{{printf "%s;%s;" $key $value.MacAddress}}{{if $value.IPAMConfig}}{{if $value.IPAMConfig.IPv4Address}}{{$value.IPAMConfig.IPv4Address}}{{end}}{{if $value.IPAMConfig.IPv6Address}},{{$value.IPAMConfig.IPv6Address}}{{end}}{{end}}{{println}}{{end}}' $CONTAINER)
     while IFS=';' read -r USER_NETWORK USER_MAC USER_IP; do
       USER_IP=${USER_IP//,/;}
-      if [[ -n $USER_NETWORK && $USER_NETWORK != $MY_NETWORK ]]; then
+      if [[ -n $USER_NETWORK && $USER_NETWORK != "$MY_NETWORK" && $USER_NETWORK != "${ORIGINAL_NETWORK[$CONTAINER]}" ]]; then
         LABEL=${USER_NETWORK//[0-9.]/}
         IF_NO_PARTS=${USER_NETWORK#"$LABEL"}
         IF_NO=${IF_NO_PARTS%%.*}
@@ -496,6 +505,7 @@ docker_network_start(){
         elif [[ $STOCK =~ $LABEL && $LABEL != ${PORT:0:-1} ]]; then
           USER_NETWORK=${USER_NETWORK/$LABEL/${PORT:0:-1}}
         fi
+        [[ $USER_NETWORK == "$MY_NETWORK" ]] && continue
         log "container $CONTAINER has an additional network that will be restored: $USER_NETWORK"
         netrestore_add "$USER_NETWORK" "$CONTAINER" "$USER_IP" "$USER_MAC"
       fi
@@ -633,7 +643,7 @@ docker_network_start(){
       # connect containers to this new network
       while IFS='|' read -r CONTAINER MY_TT MY_MAC; do
         [[ -n $CONTAINER ]] || continue
-        netrestore_connect "$NETWORK" "$CONTAINER" "$MY_TT" "$MY_MAC"
+        netrestore_connect "$NETWORK" "$CONTAINER" "$MY_TT" "$MY_MAC" || NETWORK_STATUS=1
       done <<< "${NETRESTORE[$NETWORK]}"
       RESTORED_NETWORKS[$NETWORK]=1
       # hack to let containers talk to host
@@ -703,7 +713,7 @@ docker_network_start(){
     [[ -n ${RESTORED_NETWORKS[$NETWORK]} ]] && continue
     while IFS='|' read -r CONTAINER MY_TT MY_MAC; do
       [[ -n $CONTAINER ]] || continue
-      netrestore_connect "$NETWORK" "$CONTAINER" "$MY_TT" "$MY_MAC"
+      netrestore_connect "$NETWORK" "$CONTAINER" "$MY_TT" "$MY_MAC" || NETWORK_STATUS=1
     done <<< "${NETRESTORE[$NETWORK]}"
   done
 #  # create IPv6 forward accept rule
@@ -711,6 +721,14 @@ docker_network_start(){
 #    ip6tables -P FORWARD ACCEPT
 #    log "created forward accept rule for IPv6 network"
 #  fi
+  for CONTAINER in "${!REBUILD_CONTAINERS[@]}"; do
+    log "failed to rebuild container $CONTAINER: network ${PRIMARY_NETWORK[$CONTAINER]} is unavailable"
+    NETWORK_STATUS=1
+  done
+  if [[ $NETWORK_STATUS != 0 ]]; then
+    log "Network recovery incomplete."
+    return "$NETWORK_STATUS"
+  fi
   log "Network started."
   return 0
 }

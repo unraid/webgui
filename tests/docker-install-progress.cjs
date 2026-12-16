@@ -41,6 +41,8 @@ async function run() {
       function parse_plugin_cfg(...$args) { return []; }
       function autov($url, $return) { return $url; }
       function postToXML($post, $save) { return '<Container><Icon>fixture</Icon></Container>'; }
+      function validatePostedTemplateValues($xml, $post) { return ['Name' => $post['contName']]; }
+      function xmlToVar($xml) { return ['Name' => 'test-container']; }
       function xmlToCommand($xml, $paths) { return ['/docker create', 'test-container', 'example/image']; }
       function pullImage($name, $repository) {
         echo '${pullStarted}';

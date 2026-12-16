@@ -143,6 +143,16 @@ if (isset($_POST['contName'])) {
   $sourceTemplate = is_string($sourceRelative) && $sourceRelative !== ''
     ? savedDockerTemplatePath(realpath($userTmplDir), "$userTmplDir/$sourceRelative") : false;
   $sourceUserTemplate = $sourceTemplate !== false;
+  $sourceContents = $sourceUserTemplate ? @file_get_contents($sourceTemplate) : false;
+  $sourceHash = $_POST['sourceTemplateHash'] ?? null;
+  $confirmedSource = $sourceRelative !== '' && ($_POST['confirmTemplateRepair'] ?? '') === 'yes';
+  if (($sourceHash !== null || $confirmedSource || ($sourceUserTemplate && $sourceContents === false)) &&
+      ($sourceContents === false || !is_string($sourceHash) || !hash_equals(hash('sha256', $sourceContents), $sourceHash))) {
+    http_response_code(409);
+    echo '<p class="error">'._('The saved template changed after you opened it. Reopen the editor and review the current values.').'</p>';
+    echo '<button type="button" onclick="window.parent.location.assign(window.parent.location.href)">'._('Reopen editor').'</button>';
+    goto END;
+  }
   // A filtered editor preview is not permission to overwrite the original.
   // Validate both the editing source and the actual destination before paths
   // or templates can be created. Confirmation applies only to the reviewed source.
@@ -152,7 +162,7 @@ if (isset($_POST['contName'])) {
     $repairingSource = false;
     if ($sourceUserTemplate) {
       $sourceFields = [];
-      $source = xmlToVar($sourceTemplate, $sourceFields);
+      $source = xmlToVar($sourceContents, $sourceFields);
       if ($sourceFields && ($_POST['confirmTemplateRepair'] ?? '') !== 'yes') {
         throw new DockerTemplateValueException($sourceFields);
       }
@@ -298,21 +308,21 @@ if (isset($_POST['updateContainer']) || isset($_GET['updateContainer'])){
       $invalidContainers[] = is_string($value) ? $value : '[unsupported value]';
       continue;
     }
-    $tmpl = $DockerTemplates->getUserTemplate($value);
-    if (!$tmpl) {
-      if ($echo) {
-        echo "<script>addLog('<p>"._('Configuration not found').". "._('Was this container created using this plugin')."?</p>');</script>";
-        @flush();
-      } else {
-        $templateErrors[] = $value.': '._('Configuration not found');
-      }
-      continue;
-    }
-    $xml = file_get_contents($tmpl);
     try {
-      [$cmd, $Name, $Repository] = xmlToCommand($tmpl);
-    } catch (DockerTemplateValueException $e) {
-      $message = dockerTemplateValueMessage($e, $value);
+      $tmpl = $DockerTemplates->getUserTemplate($value, requireUnique:true);
+      if (!$tmpl) {
+        if ($echo) {
+          echo "<script>addLog('<p>"._('Configuration not found').". "._('Was this container created using this plugin')."?</p>');</script>";
+          @flush();
+        } else {
+          $templateErrors[] = $value.': '._('Configuration not found');
+        }
+        continue;
+      }
+      $xml = file_get_contents($tmpl);
+      [$cmd, $Name, $Repository] = xmlToCommand($xml);
+    } catch (DockerTemplateValueException|DockerTemplateSelectionException $e) {
+      $message = $e instanceof DockerTemplateValueException ? dockerTemplateValueMessage($e, $value) : $e->getMessage();
       if ($echo) {
         $message = htmlspecialchars($message, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         echo '<script>addLog('.json_encode('<p class="error">'.$message.'</p>', JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT).');</script>';
@@ -438,13 +448,15 @@ if (isset($_POST['rmTemplate'])) {
 $xmlType = $xmlTemplate = '';
 $savedTemplateRoot = realpath($dockerManPaths['templates-user']);
 $reviewedTemplate = false;
+$reviewedContents = false;
 $repairFields = [];
 if (is_string($_GET['xmlTemplate'] ?? null)) {
   [$xmlType, $xmlTemplate] = my_explode(':', $_GET['xmlTemplate']);
   if ($xmlType === 'user' || $xmlType === 'edit') {
     // PHP has already decoded the query. Validate the file without changing its name.
     $reviewedTemplate = savedDockerTemplatePath($savedTemplateRoot, $xmlTemplate);
-    $xmlTemplate = $reviewedTemplate ?: '';
+    $reviewedContents = $reviewedTemplate ? @file_get_contents($reviewedTemplate) : false;
+    $xmlTemplate = $reviewedContents === false ? '' : $reviewedTemplate;
   } else {
     // Preserve the input format used by external default-template callers.
     [$xmlType, $xmlTemplate] = my_explode(':', unscript(urldecode($_GET['xmlTemplate'])));
@@ -452,7 +464,7 @@ if (is_string($_GET['xmlTemplate'] ?? null)) {
   if (is_file($xmlTemplate)) {
     // Display the existing filtered values, never the unfiltered input.
     // List any affected fields so the user can explicitly correct them.
-    $xml = xmlToVar($xmlTemplate, $repairFields);
+    $xml = xmlToVar($reviewedContents === false ? $xmlTemplate : $reviewedContents, $repairFields);
     $templateName = $xml['Name'];
     if (preg_match('/^container:(.*)/', $xml['Network'])) {
       $xml['Network'] = explode(':', $xml['Network'], 2);
@@ -1115,8 +1127,9 @@ if (isset($xml["Config"])) {
 </div>
 <?endif;?>
 
-<?if ($reviewedTemplate && ($xmlType=='edit' || ($xmlType=='user' && $repairFields))):?>
+<?if ($reviewedContents !== false && ($xmlType=='edit' || ($xmlType=='user' && $repairFields))):?>
 <input type="hidden" name="sourceTemplate" value="<?=htmlspecialchars(substr($reviewedTemplate, strlen($savedTemplateRoot) + 1))?>">
+<input type="hidden" name="sourceTemplateHash" value="<?=hash('sha256', $reviewedContents)?>">
 <?endif;?>
 <?if ($xmlType=='edit'):?>
 <?if ($DockerClient->doesContainerExist($templateName)):?>

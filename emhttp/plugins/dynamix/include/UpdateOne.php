@@ -69,7 +69,12 @@ switch ($data['id']) {
 		$pending = [];
 		foreach ($map as $name => $cpuset) {
 			/* set full path of template file */
-			$file = $DockerTemplates->getUserTemplate($name);
+			try {
+				$file = $DockerTemplates->getUserTemplate($name, requireUnique:true);
+			} catch (DockerTemplateSelectionException $e) {
+				$reply = ['error' => htmlspecialchars($e->getMessage(), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')];
+				break 2;
+			}
 			if ( ! is_file($file) ) continue;
 			// Read the selected file directly so libxml cannot decode parts of its name.
 			$contents = file_get_contents($file);

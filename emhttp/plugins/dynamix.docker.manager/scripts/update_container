@@ -157,16 +157,17 @@ $style[] = "</style>";
 $failed = false;
 write(implode($style)."<p class='logLine'></p>");
 foreach (explode('*',rawurldecode($argv[1])) as $value) {
-  $tmpl = $DockerTemplates->getUserTemplate($value);
-  if (!$tmpl) {
-    write("addLog\0"._('Configuration not found').". "._('Was this container created using this plugin')."?");
-    continue;
-  }
-  $xml = file_get_contents($tmpl);
   try {
-    [$cmd, $Name, $Repository] = xmlToCommand($tmpl);
-  } catch (DockerTemplateValueException $e) {
-    write("addLog\0<span class='error'>".htmlspecialchars(dockerTemplateValueMessage($e, $value), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')."</span>");
+    $tmpl = $DockerTemplates->getUserTemplate($value, requireUnique:true);
+    if (!$tmpl) {
+      write("addLog\0"._('Configuration not found').". "._('Was this container created using this plugin')."?");
+      continue;
+    }
+    $xml = file_get_contents($tmpl);
+    [$cmd, $Name, $Repository] = xmlToCommand($xml);
+  } catch (DockerTemplateValueException|DockerTemplateSelectionException $e) {
+    $message = $e instanceof DockerTemplateValueException ? dockerTemplateValueMessage($e, $value) : $e->getMessage();
+    write("addLog\0<span class='error'>".htmlspecialchars($message, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')."</span>");
     $failed = true;
     continue;
   }
