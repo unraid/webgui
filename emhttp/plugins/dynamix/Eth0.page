@@ -48,7 +48,7 @@ function locked($source, $port) {
 }
 
 function vlanID($cfg) {
-  return array_filter($cfg, function($key){return strpos($key, 'VLANID:')===0;}, ARRAY_FILTER_USE_KEY);
+  return array_filter($cfg, function($key){return str_starts_with($key, 'VLANID:');}, ARRAY_FILTER_USE_KEY);
 }
 
 function index($key) {
