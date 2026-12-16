@@ -1,0 +1,51 @@
+{
+  "name": "unraid-page-language",
+  "displayName": "Unraid Page Language",
+  "description": "Language server and editor support for Unraid .page templates",
+  "publisher": "unraid",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": ["onLanguage:php", "onLanguage:unraid-page"],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": false }
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "unraid-page",
+        "aliases": ["Unraid Page"],
+        "extensions": [".page", ".page-"]
+      }
+    ],
+    "grammars": [
+      {
+        "language": "unraid-page",
+        "scopeName": "text.unraid-page",
+        "path": "./page.tmLanguage.json"
+      }
+    ],
+    "configuration": {
+      "title": "Unraid Page Language",
+      "properties": {
+        "unraidPage.phpPath": {
+          "type": "string",
+          "default": "php",
+          "scope": "machine",
+          "description": "PHP CLI executable used to parse page templates."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node --test server.test.js"
+  },
+  "dependencies": {
+    "vscode-languageclient": "9.0.1",
+    "vscode-languageserver": "9.0.1",
+    "vscode-languageserver-textdocument": "1.0.12"
+  }
+}
