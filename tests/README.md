@@ -20,6 +20,15 @@ values, wrapping and external labels, independent instances, disable/reset,
 destroy, and repeated initialization. Each fixture and browser is closed on exit;
 no HTTP server or appliance is needed.
 
+`docker-install-progress.cjs` uses PHP 8 with SimpleXML enabled and Playwright
+Chromium. It runs the real install response handler with stubbed Docker calls
+on a loopback server. It checks that progress stays in the frame, the header
+stays mounted, and Done, View Container Log, and template preview still work.
+
+```sh
+node tests/docker-install-progress.cjs
+```
+
 ## Docker host access
 
 Run `python3 tests/docker-host-access.py` with Bash 4 or later on `PATH`.
