@@ -6,7 +6,7 @@
   "version": "0.1.0",
   "private": true,
   "engines": {
-    "vscode": "^1.100.0"
+    "vscode": "^1.101.0"
   },
   "main": "./extension.js",
   "activationEvents": ["onLanguage:php", "onLanguage:unraid-page"],
@@ -36,14 +36,23 @@
           "default": "php",
           "scope": "machine",
           "description": "PHP CLI executable used to parse page templates."
+        },
+        "unraidPage.rectorPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Absolute path to the local Rector executable. Leave empty to disable embedded PHP fixes."
         }
       }
     }
   },
   "scripts": {
-    "test": "node --test server.test.js"
+    "test": "node --test *.test.js",
+    "test:corpus": "node --test corpus.cjs"
   },
   "dependencies": {
+    "eslint": "10.17.0",
+    "parse5": "7.3.0",
     "vscode-languageclient": "9.0.1",
     "vscode-languageserver": "9.0.1",
     "vscode-languageserver-textdocument": "1.0.12"

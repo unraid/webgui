@@ -52,8 +52,30 @@ function lintPageBody(string $body, int $bodyStart): ?array
     }
 }
 
+/** Return complete PHP islands with the delimiters kept outside the editable range. */
+function pagePhpSections(string $body, int $offset): array
+{
+    $sections = [];
+    $section = null;
+    foreach (token_get_all($body) as $token) {
+        [$kind, $text] = is_array($token) ? $token : [null, $token];
+        $end = $offset + strlen($text);
+        if ($kind === T_OPEN_TAG || $kind === T_OPEN_TAG_WITH_ECHO) {
+            $section = ['start' => $offset, 'codeStart' => $end, 'open' => $text];
+        } elseif ($kind === T_CLOSE_TAG && $section !== null) {
+            $sections[] = $section + ['codeEnd' => $offset, 'end' => $end, 'close' => $text];
+            $section = null;
+        }
+        $offset = $end;
+    }
+    if ($section !== null) {
+        $sections[] = $section + ['codeEnd' => $offset, 'end' => $offset, 'close' => ''];
+    }
+    return $sections;
+}
+
 /** Parse Unraid page directives and return UTF-8 byte offsets into the source. */
-function parsePage(string $source): array
+function parsePage(string $source, bool $includeSections): array
 {
     // Match PageBuilder's exact separator. Menu-only files consist of metadata.
     $separator = strpos($source, "\n---\n");
@@ -72,6 +94,7 @@ REGEX;
     $byName = [];
     $diagnostics = [];
     $malformed = false;
+    $metadata = [];
     $offset = 0;
     while ($offset < strlen($header)) {
         if (!preg_match($entry, $header, $match, PREG_OFFSET_CAPTURE, $offset) || $match[0][0] === '') {
@@ -135,7 +158,23 @@ REGEX;
         $diagnostics[] = $issue;
     }
 
-    return ['directives' => $directives, 'bodyStart' => $bodyStart, 'diagnostics' => $diagnostics];
+    $result = ['directives' => $directives, 'bodyStart' => $bodyStart, 'diagnostics' => $diagnostics];
+    if ($includeSections) {
+        $body = $bodyStart === null ? '' : substr($source, $bodyStart);
+        $result['phpSections'] = pagePhpSections($body, $bodyStart ?? 0);
+        if (stripos($body, '<script') !== false && (empty($metadata['Markdown']) || $metadata['Markdown'] === 'true')) {
+            // Follow the layout's Markdown step without evaluating the page or its PHP.
+            require_once __DIR__.'/../../emhttp/webGui/include/MarkdownExtra.inc.php';
+            $html = Markdown($body);
+            foreach (array_reverse(pagePhpSections($html, 0)) as $section) {
+                $length = $section['end'] - $section['start'];
+                $masked = preg_replace('/[^\r\n]/', ' ', substr($html, $section['start'], $length));
+                $html = substr_replace($html, $masked, $section['start'], $length);
+            }
+            $result['markdownHtml'] = $html;
+        }
+    }
+    return $result;
 }
 
-echo json_encode(parsePage(stream_get_contents(STDIN)), JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
+echo json_encode(parsePage(stream_get_contents(STDIN), in_array('--sections', $argv, true)), JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);

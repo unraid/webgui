@@ -16,7 +16,10 @@ test('checks unsaved templates and serves page language features over LSP', { ti
         if (child.exitCode === null) child.kill();
     });
     client.listen();
-    const init = await client.sendRequest('initialize', { processId: process.pid, capabilities: {}, rootUri: null });
+    const init = await client.sendRequest('initialize', {
+        processId: process.pid, capabilities: {}, rootUri: null,
+        initializationOptions: { phpPath: process.env.UNRAID_PAGE_TEST_PHP },
+    });
     assert.equal(init.capabilities.textDocumentSync, 2);
     assert.ok(init.capabilities.completionProvider);
     assert.ok(init.capabilities.documentSymbolProvider);
@@ -77,6 +80,85 @@ test('checks unsaved templates and serves page language features over LSP', { ti
     assert.equal(titleItems.find(item => item.label === 'Title').textEdit.newText, 'Title');
     assert.deepEqual(await completion({ line: 1, character: 3 }), []);
     assert.deepEqual(await completion({ line: 4, character: 3 }), []);
+
+    await client.sendRequest('shutdown');
+    await client.sendNotification('exit');
+    assert.deepEqual(await exit, [0, null]);
+});
+
+test('offers scoped fix-all edits for unsaved pages and drops stale actions', { timeout: 30000 }, async t => {
+    const { TextDocument } = require('vscode-languageserver-textdocument');
+    const child = spawn(process.execPath, [join(__dirname, 'server.js'), '--stdio']);
+    const exit = once(child, 'exit');
+    const client = createProtocolConnection(new StreamMessageReader(child.stdout), new StreamMessageWriter(child.stdin));
+    t.after(() => {
+        client.dispose();
+        if (child.exitCode === null) child.kill();
+    });
+    client.listen();
+    const rectorPath = process.env.UNRAID_PAGE_TEST_RECTOR;
+    const result = await client.sendRequest('initialize', {
+        processId: process.pid,
+        capabilities: { textDocument: { codeAction: { resolveSupport: { properties: ['edit'] } } } },
+        rootUri: null,
+        initializationOptions: { phpPath: process.env.UNRAID_PAGE_TEST_PHP, rectorPath },
+    });
+    assert.equal(result.capabilities.codeActionProvider.resolveProvider, true);
+    await client.sendNotification('initialized', {});
+
+    const textDocument = { uri: 'file:///unsaved.page' };
+    const source = 'Title="🧩 Disk"\n---\n<? $value = array(1); ?>\n<script>if (!!live) run();</script>\n';
+    const receiveDiagnostics = () => new Promise(resolve => {
+        const subscription = client.onNotification(PublishDiagnosticsNotification.type, message => {
+            subscription.dispose();
+            resolve(message);
+        });
+    });
+    const open = async version => {
+        const diagnostics = receiveDiagnostics();
+        await client.sendNotification('textDocument/didOpen', {
+            textDocument: { ...textDocument, languageId: 'unraid-page', version, text: source },
+        });
+        return diagnostics;
+    };
+    const first = await open(1);
+    assert.deepEqual(first.diagnostics.map(issue => [issue.code, issue.severity]), [['no-extra-boolean-cast', 2]]);
+    const getAction = async kind => {
+        const actions = await client.sendRequest('textDocument/codeAction', {
+            textDocument, range: first.diagnostics[0].range, context: { diagnostics: first.diagnostics, only: [kind] },
+        });
+        assert.equal(actions.length, 1);
+        assert.equal(actions[0].kind, kind);
+        return actions[0];
+    };
+    const js = await getAction('source.fixAll.unraidPage.javascript');
+    const apply = async (action, version) => {
+        const resolved = await client.sendRequest('codeAction/resolve', action);
+        assert.deepEqual(resolved.edit.documentChanges[0].textDocument, { ...textDocument, version });
+        const document = TextDocument.create(textDocument.uri, 'unraid-page', version, source);
+        return TextDocument.applyEdits(document, resolved.edit.documentChanges[0].edits);
+    };
+    assert.equal(await apply(js, 1), source.replace('!!live', 'live'));
+    if (rectorPath) {
+        const php = await getAction('source.fixAll.unraidPage.php');
+        assert.equal(await apply(php, 1), source.replace('array(1)', '[1]'));
+        const both = await getAction('source.fixAll.unraidPage');
+        assert.equal(await apply(both, 1), source.replace('array(1)', '[1]').replace('!!live', 'live'));
+    }
+
+    const updated = receiveDiagnostics();
+    await client.sendNotification('textDocument/didChange', {
+        textDocument: { ...textDocument, version: 2 },
+        contentChanges: [{ text: source.replace('!!live', 'live') }],
+    });
+    assert.deepEqual((await updated).diagnostics, []);
+    assert.equal((await client.sendRequest('codeAction/resolve', js)).edit, undefined);
+
+    const closing = receiveDiagnostics();
+    await client.sendNotification('textDocument/didClose', { textDocument });
+    await closing;
+    await open(1);
+    assert.equal((await client.sendRequest('codeAction/resolve', js)).edit, undefined);
 
     await client.sendRequest('shutdown');
     await client.sendNotification('exit');

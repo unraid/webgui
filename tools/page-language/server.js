@@ -1,9 +1,9 @@
-const { spawn } = require('node:child_process');
-const { join } = require('node:path');
+const { isAbsolute } = require('node:path');
 const {
-    CompletionItemKind, createConnection, DiagnosticSeverity, SymbolKind, TextDocuments, TextDocumentSyncKind,
+    CodeActionKind, CompletionItemKind, createConnection, DiagnosticSeverity, SymbolKind, TextDocuments, TextDocumentSyncKind,
 } = require('vscode-languageserver/node');
 const { TextDocument } = require('vscode-languageserver-textdocument');
+const { javascriptDiagnostics, javascriptEdits, parsePage, rectorEdits } = require('./embedded');
 
 const directives = {
     Menu: 'Menu entries and optional sort ranks, such as Tasks:30.',
@@ -28,48 +28,33 @@ const connection = createConnection();
 const documents = new TextDocuments(TextDocument);
 const analyses = new Map();
 let phpPath = 'php';
+let rectorPath = '';
+let resolveEdits = false;
+let nextAnalysisId = 0;
+const pageFix = `${CodeActionKind.SourceFixAll}.unraidPage`;
+const javascriptFix = `${pageFix}.javascript`;
+const phpFix = `${pageFix}.php`;
 
-connection.onInitialize(({ initializationOptions }) => {
+connection.onInitialize(({ capabilities, initializationOptions }) => {
     phpPath = initializationOptions?.phpPath || 'php';
+    const configuredRector = initializationOptions?.rectorPath;
+    rectorPath = typeof configuredRector === 'string' && isAbsolute(configuredRector) ? configuredRector : '';
+    resolveEdits = capabilities.textDocument?.codeAction?.resolveSupport?.properties?.includes('edit') ?? false;
     return {
         capabilities: {
             textDocumentSync: TextDocumentSyncKind.Incremental,
             completionProvider: {},
             documentSymbolProvider: true,
+            codeActionProvider: { codeActionKinds: [pageFix, javascriptFix, phpFix], resolveProvider: true },
         },
     };
 });
 
-function parse(text, signal) {
-    return new Promise((resolve, reject) => {
-        const child = spawn(phpPath, [join(__dirname, 'parse.php')], { signal, timeout: 5000 });
-        let output = '';
-        let errors = '';
-        child.stdout.setEncoding('utf8').on('data', chunk => { output += chunk; });
-        child.stderr.setEncoding('utf8').on('data', chunk => { errors += chunk; });
-        child.on('error', reject);
-        child.stdin.on('error', error => {
-            if (error.code !== 'EPIPE') reject(error);
-        });
-        child.on('close', (status, terminationSignal) => {
-            if (status !== 0) {
-                reject(new Error(errors.trim() || `PHP exited with ${terminationSignal || status}.`));
-                return;
-            }
-            try {
-                resolve(JSON.parse(output));
-            } catch (error) {
-                reject(error);
-            }
-        });
-        child.stdin.end(text, 'utf8');
-    });
-}
-
 function analyze(analysis) {
-    analysis.result ??= parse(analysis.document.getText(), analysis.controller.signal).catch(error => ({
-        error: `Unraid Page Language could not run PHP: ${error.message}`,
-    }));
+    const { document, controller } = analysis;
+    analysis.result ??= parsePage(document.getText(), phpPath, controller.signal)
+        .then(result => ({ ...result, scriptDiagnostics: javascriptDiagnostics(document, result.scripts) }))
+        .catch(error => ({ error: `Unraid Page Language could not analyze this file: ${error.message}` }));
     return analysis.result;
 }
 
@@ -91,7 +76,7 @@ documents.onDidChangeContent(({ document }) => {
     closeAnalysis(document.uri);
     // Keep a snapshot because the document manager applies edits in place.
     const snapshot = TextDocument.create(document.uri, document.languageId, document.version, document.getText());
-    const analysis = { document: snapshot, controller: new AbortController() };
+    const analysis = { id: ++nextAnalysisId, document: snapshot, controller: new AbortController() };
     analyses.set(document.uri, analysis);
     analysis.timer = setTimeout(async () => {
         const result = await analyze(analysis);
@@ -112,6 +97,7 @@ documents.onDidChangeContent(({ document }) => {
                 end: sourcePosition(snapshot, bytes, issue.end),
             },
         }));
+        if (!result.error) diagnostics.push(...result.scriptDiagnostics);
         connection.sendDiagnostics({ uri: snapshot.uri, version: snapshot.version, diagnostics });
     }, 150);
 });
@@ -166,6 +152,70 @@ connection.onDocumentSymbol(async ({ textDocument }) => {
         };
     });
 });
+
+async function resolveFix(action) {
+    const data = action.data;
+    const analysis = data && analyses.get(data.uri);
+    if (!analysis || analysis.id !== data.analysisId || analysis.document.version !== data.version) return action;
+    const { document, controller } = analysis;
+    const parsed = await analyze(analysis);
+    if (parsed.error || analyses.get(data.uri) !== analysis) return action;
+
+    const source = document.getText();
+    try {
+        const pending = [];
+        if (action.kind === pageFix || action.kind === javascriptFix) {
+            pending.push(javascriptEdits(source, parsed, phpPath, controller.signal));
+        }
+        if ((action.kind === pageFix || action.kind === phpFix) && rectorPath) {
+            pending.push(rectorEdits(source, parsed, phpPath, rectorPath, controller.signal));
+        }
+        const edits = (await Promise.all(pending)).flat().sort((a, b) => a.start - b.start);
+        if (analyses.get(data.uri) !== analysis) return action;
+        if (edits.some((edit, index) => index && edit.start < edits[index - 1].end)) return action;
+        return {
+            ...action,
+            edit: { documentChanges: edits.length ? [{
+                textDocument: { uri: data.uri, version: data.version },
+                edits: edits.map(({ start, end, newText }) => ({
+                    range: { start: document.positionAt(start), end: document.positionAt(end) },
+                    newText,
+                })),
+            }] : [] },
+        };
+    } catch (error) {
+        if (!controller.signal.aborted) connection.console.error(`Unraid Page Language could not prepare fixes: ${error.message}`);
+        return action;
+    }
+}
+
+connection.onCodeAction(async ({ textDocument, context }) => {
+    const analysis = analyses.get(textDocument.uri);
+    if (!analysis) return [];
+    const parsed = await analyze(analysis);
+    if (parsed.error || parsed.diagnostics.some(issue => issue.severity === 'error') ||
+        analyses.get(textDocument.uri) !== analysis) return [];
+
+    const hasJs = parsed.scripts.some(script => !script.dynamic && !script.markdown);
+    const hasPhp = parsed.php.length && rectorPath;
+    const only = context.only;
+    const matches = kind => !only || only.some(request => kind === request || kind.startsWith(request + '.'));
+    const actions = [];
+    if (only && matches(pageFix) && hasJs && hasPhp) {
+        actions.push({ title: 'Fix embedded JavaScript and PHP', kind: pageFix });
+    } else {
+        if (hasJs && matches(javascriptFix)) actions.push({ title: 'Fix embedded JavaScript', kind: javascriptFix });
+        if (hasPhp && matches(phpFix)) actions.push({ title: 'Fix embedded PHP with Rector', kind: phpFix });
+    }
+    for (const action of actions) {
+        action.data = { uri: textDocument.uri, version: analysis.document.version, analysisId: analysis.id };
+    }
+    if (resolveEdits) return actions;
+    const resolved = await Promise.all(actions.map(resolveFix));
+    return resolved.filter(action => action.edit?.documentChanges.length);
+});
+
+connection.onCodeActionResolve(resolveFix);
 
 connection.onShutdown(() => {
     for (const uri of analyses.keys()) closeAnalysis(uri);
