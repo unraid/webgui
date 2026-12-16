@@ -3,7 +3,10 @@ const {
     CodeActionKind, CompletionItemKind, createConnection, DiagnosticSeverity, SymbolKind, TextDocuments, TextDocumentSyncKind,
 } = require('vscode-languageserver/node');
 const { TextDocument } = require('vscode-languageserver-textdocument');
-const { javascriptDiagnostics, javascriptEdits, parsePage, rectorEdits } = require('./embedded');
+const {
+    javascriptDiagnostics, javascriptEdits, javascriptFormatEdits, parsePage, phpFormatEdits, rectorEdits,
+} = require('./embedded');
+const { rebuild } = require('./sections');
 
 const directives = {
     Menu: 'Menu entries and optional sort ranks, such as Tasks:30.',
@@ -29,6 +32,7 @@ const documents = new TextDocuments(TextDocument);
 const analyses = new Map();
 let phpPath = 'php';
 let rectorPath = '';
+let phpFormatterPath = '';
 let resolveEdits = false;
 let nextAnalysisId = 0;
 const pageFix = `${CodeActionKind.SourceFixAll}.unraidPage`;
@@ -39,12 +43,15 @@ connection.onInitialize(({ capabilities, initializationOptions }) => {
     phpPath = initializationOptions?.phpPath || 'php';
     const configuredRector = initializationOptions?.rectorPath;
     rectorPath = typeof configuredRector === 'string' && isAbsolute(configuredRector) ? configuredRector : '';
+    const configuredFormatter = initializationOptions?.phpFormatterPath;
+    phpFormatterPath = typeof configuredFormatter === 'string' && isAbsolute(configuredFormatter) ? configuredFormatter : '';
     resolveEdits = capabilities.textDocument?.codeAction?.resolveSupport?.properties?.includes('edit') ?? false;
     return {
         capabilities: {
             textDocumentSync: TextDocumentSyncKind.Incremental,
             completionProvider: {},
             documentSymbolProvider: true,
+            documentFormattingProvider: true,
             codeActionProvider: { codeActionKinds: [pageFix, javascriptFix, phpFix], resolveProvider: true },
         },
     };
@@ -153,6 +160,35 @@ connection.onDocumentSymbol(async ({ textDocument }) => {
     });
 });
 
+function toTextEdit(document, { start, end, newText }) {
+    return { range: { start: document.positionAt(start), end: document.positionAt(end) }, newText };
+}
+
+connection.onDocumentFormatting(async ({ textDocument, options }) => {
+    const analysis = analyses.get(textDocument.uri);
+    if (!analysis) return [];
+    const { document, controller } = analysis;
+    const parsed = await analyze(analysis);
+    if (parsed.error || analyses.get(document.uri) !== analysis) return [];
+    const source = document.getText();
+    try {
+        const changes = await Promise.all([
+            javascriptFormatEdits(source, parsed, phpPath, {
+                signal: controller.signal, tabSize: options.tabSize, insertSpaces: options.insertSpaces,
+            }),
+            phpFormatterPath ? phpFormatEdits(source, parsed, phpPath, phpFormatterPath, controller.signal) : [],
+        ]);
+        const edits = changes.flat().sort((a, b) => a.start - b.start);
+        if (!edits.length || analyses.get(document.uri) !== analysis) return [];
+        const candidate = await parsePage(rebuild(source, edits), phpPath, controller.signal);
+        if (candidate.diagnostics.some(issue => issue.severity === 'error') || analyses.get(document.uri) !== analysis) return [];
+        return edits.map(edit => toTextEdit(document, edit));
+    } catch (error) {
+        if (!controller.signal.aborted) connection.console.error(`Unraid Page Language could not format this file: ${error.message}`);
+        return [];
+    }
+});
+
 async function resolveFix(action) {
     const data = action.data;
     const analysis = data && analyses.get(data.uri);
@@ -177,10 +213,7 @@ async function resolveFix(action) {
             ...action,
             edit: { documentChanges: edits.length ? [{
                 textDocument: { uri: data.uri, version: data.version },
-                edits: edits.map(({ start, end, newText }) => ({
-                    range: { start: document.positionAt(start), end: document.positionAt(end) },
-                    newText,
-                })),
+                edits: edits.map(edit => toTextEdit(document, edit)),
             }] : [] },
         };
     } catch (error) {

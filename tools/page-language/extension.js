@@ -17,6 +17,7 @@ async function activate(context) {
         initializationOptions: {
             phpPath: workspace.getConfiguration('unraidPage').get('phpPath'),
             rectorPath: workspace.getConfiguration('unraidPage').get('rectorPath'),
+            phpFormatterPath: workspace.getConfiguration('unraidPage').get('phpFormatterPath'),
         },
     });
     await client.start();

@@ -3,6 +3,7 @@ const { mkdir, mkdtemp, readFile, rm, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { isAbsolute, join } = require('node:path');
 const { Linter } = require('eslint');
+const { format } = require('prettier');
 const { TextDocument } = require('vscode-languageserver-textdocument');
 const { findScripts, phpEdits, phpOffsets, rebuild } = require('./sections');
 
@@ -110,6 +111,10 @@ const hasErrors = result => result.diagnostics.some(issue => issue.severity === 
 async function javascriptEdits(source, parsed, phpPath, signal) {
     if (hasErrors(parsed) || !source.isWellFormed()) return [];
     const edits = fixedScripts(source, parsed.scripts);
+    return validateScriptEdits(source, parsed, edits, phpPath, signal);
+}
+
+async function validateScriptEdits(source, parsed, edits, phpPath, signal) {
     if (!edits.length) return [];
     const candidate = rebuild(source, edits);
     const next = await parsePage(candidate, phpPath, signal);
@@ -129,27 +134,64 @@ async function javascriptEdits(source, parsed, phpPath, signal) {
     return sameScripts && samePhp ? edits : [];
 }
 
-async function rectorEdits(source, parsed, phpPath, rectorPath, signal) {
-    if (!isAbsolute(rectorPath) || !parsed.php.length || hasErrors(parsed) || !source.isWellFormed()) return [];
-    const root = await mkdtemp(join(tmpdir(), 'unraid-page-rector-'));
+async function javascriptFormatEdits(source, parsed, phpPath, { signal, tabSize = 2, insertSpaces = true } = {}) {
+    if (hasErrors(parsed) || !source.isWellFormed()) return [];
+    const edits = [];
+    for (const script of parsed.scripts) {
+        if (script.dynamic || script.markdown) continue;
+        const text = source.slice(script.start, script.end);
+        if (!text.trim() || linter.verify(text, scriptConfig(script)).some(issue => issue.fatal)) continue;
+        const leading = text.match(/^\s*/)[0];
+        const trailing = text.match(/\s*$/)[0];
+        const indent = leading.slice(leading.lastIndexOf('\n') + 1);
+        const endOfLine = text.includes('\r\n') ? 'crlf' : 'lf';
+        const code = await format(text, {
+            parser: 'babel', tabWidth: tabSize, useTabs: !insertSpaces, endOfLine,
+            embeddedLanguageFormatting: 'off',
+        });
+        const newText = leading + code.trim().replace(/\r?\n/g, newline => newline + indent) + trailing;
+        if (text !== newText && !newText.includes('<?') &&
+            !linter.verify(newText, scriptConfig(script)).some(issue => issue.fatal)) {
+            edits.push({ start: script.start, end: script.end, newText });
+        }
+    }
+    return validateScriptEdits(source, parsed, edits, phpPath, signal);
+}
+
+async function rectorEdits(source, parsed, phpPath, rectorPath, signal, only) {
+    const args = ['process', '--no-progress-bar', '--no-diffs', '--config', join(__dirname, 'rector.php')];
+    if (only) args.push('--only', only);
+    return phpToolEdits(source, parsed, phpPath, rectorPath, args, { signal });
+}
+
+async function phpFormatEdits(source, parsed, phpPath, formatterPath, signal) {
+    return phpToolEdits(source, parsed, phpPath, formatterPath, [
+        'fix', '--using-cache=no', '--show-progress=none', '--config', join(__dirname, 'php-cs-fixer.php'),
+    ], { signal, formatOnly: true });
+}
+
+async function phpToolEdits(source, parsed, phpPath, toolPath, args, { signal, formatOnly }) {
+    if (!isAbsolute(toolPath) || !parsed.php.length || hasErrors(parsed) || !source.isWellFormed()) return [];
+    const root = await mkdtemp(join(tmpdir(), 'unraid-page-php-'));
     try {
         const file = join(root, 'page.php');
         const header = source.slice(0, parsed.bodyStartUtf16);
-        await mkdir(join(root, 'cache'));
-        await mkdir(join(root, 'container-cache'));
+        if (!formatOnly) {
+            await mkdir(join(root, 'cache'));
+            await mkdir(join(root, 'container-cache'));
+        }
         await writeFile(file, source.slice(parsed.bodyStartUtf16), 'utf8');
         await run(phpPath, [
-            '-d', 'short_open_tag=1', rectorPath, 'process', '--no-progress-bar', '--no-diffs',
-            '--config', join(__dirname, 'rector.php'), file,
+            '-d', 'short_open_tag=1', toolPath, ...args, file,
         ], '', { signal, cwd: root, timeout: 20000 });
         const candidate = header + await readFile(file, 'utf8');
         if (candidate === source) return [];
         const next = await parsePage(candidate, phpPath, signal);
-        if (hasErrors(next)) return [];
+        if (hasErrors(next) || (formatOnly && parsed.phpTokenFingerprint !== next.phpTokenFingerprint)) return [];
         return phpEdits(source, parsed.php, candidate, next.php);
     } finally {
         await rm(root, { recursive: true, force: true });
     }
 }
 
-module.exports = { javascriptDiagnostics, javascriptEdits, parsePage, rectorEdits };
+module.exports = { javascriptDiagnostics, javascriptEdits, javascriptFormatEdits, parsePage, phpFormatEdits, rectorEdits };

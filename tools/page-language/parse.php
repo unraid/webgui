@@ -74,6 +74,22 @@ function pagePhpSections(string $body, int $offset): array
     return $sections;
 }
 
+/** Ignore spacing between PHP tokens, while keeping all literal and comment text. */
+function pagePhpTokenFingerprint(string $body): string
+{
+    $hash = hash_init('sha256');
+    foreach (token_get_all($body) as $token) {
+        if (is_array($token)) {
+            if (in_array($token[0], [T_WHITESPACE, T_INLINE_HTML], true)) {
+                continue;
+            }
+            $token = [$token[0], $token[1]];
+        }
+        hash_update($hash, serialize($token));
+    }
+    return hash_final($hash);
+}
+
 /** Parse Unraid page directives and return UTF-8 byte offsets into the source. */
 function parsePage(string $source, bool $includeSections): array
 {
@@ -162,6 +178,7 @@ REGEX;
     if ($includeSections) {
         $body = $bodyStart === null ? '' : substr($source, $bodyStart);
         $result['phpSections'] = pagePhpSections($body, $bodyStart ?? 0);
+        $result['phpTokenFingerprint'] = pagePhpTokenFingerprint($body);
         if (stripos($body, '<script') !== false && (empty($metadata['Markdown']) || $metadata['Markdown'] === 'true')) {
             // Follow the layout's Markdown step without evaluating the page or its PHP.
             require_once __DIR__.'/../../emhttp/webGui/include/MarkdownExtra.inc.php';

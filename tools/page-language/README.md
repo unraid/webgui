@@ -20,41 +20,78 @@ editors over standard input and output. Associate both page extensions with
 `node tools/page-language/server.js --stdio` using the repository's absolute
 path to `server.js`.
 
-The editor shows ESLint diagnostics in static inline scripts. It applies fixes
-to versioned source ranges inside the page. Scripts with PHP interpolation,
-external scripts, data scripts, and Markdown code examples are left alone.
-Use **Source Action → Fix embedded JavaScript**, or enable it on explicit saves.
+## Format and fix in VS Code
+
+**Format Document** formats static inline JavaScript using Prettier. Set
+`unraidPage.phpFormatterPath` to the absolute path to PHP CS Fixer to also
+format PHP. The PHP formatting rules adjust whitespace, and the server
+checks that PHP tokens and the surrounding page are preserved.
+
+The editor also shows ESLint diagnostics and offers **Fix embedded
+JavaScript**. Set `unraidPage.rectorPath` to the absolute path to Rector to
+enable **Fix embedded PHP with Rector**. The bundled PHP 8.4 rules convert
+long arrays and prefix comparisons. Rector works on a temporary copy of the
+full page body, and the server only accepts edits inside PHP regions.
+
+Use these VS Code settings to select the page formatter and run formatting and
+lint fixes on explicit saves. To use PHP fixes and formatting, configure the
+PHP tool paths in your user settings and reload the window.
 
 ```json
 {
-  "editor.codeActionsOnSave": {
-    "source.fixAll.unraidPage.javascript": "explicit"
+  "files.associations": {
+    "*.page": "unraid-page",
+    "*.page-": "unraid-page"
+  },
+  "[unraid-page]": {
+    "editor.defaultFormatter": "unraid.unraid-page-language",
+    "editor.formatOnSave": true,
+    "editor.codeActionsOnSave": {
+      "source.fixAll.unraidPage.javascript": "explicit",
+      "source.fixAll.unraidPage.php": "explicit"
+    }
   }
 }
 ```
 
-To enable **Fix embedded PHP with Rector**, install Rector and set the user
-setting `unraidPage.rectorPath` to its absolute `vendor/bin/rector` path.
-Rector processes a temporary copy of the whole PHP/HTML body using the bundled
-PHP 8.4 rule configuration. The server accepts edits only inside PHP delimiters
-and checks that the rebuilt page still parses. The starting rule converts long
-array syntax to short array syntax. Use `source.fixAll.unraidPage.php` for
-PHP fixes on save.
+JavaScript linting and formatting cover static inline scripts. The tool skips
+external scripts, data scripts, Markdown examples, and scripts with PHP
+interpolation because those sections have no complete static JavaScript source.
 
-Run the local fixtures and repository-wide round-trip tests from the repository
-root.
+## Run across the repository
+
+The batch command previews a unified diff for all tracked `.page` and
+`.page-` files by default. Pass paths relative to the repository root to
+limit the run. Add `--write` to apply the displayed edits.
 
 ```sh
-npm test --prefix tools/page-language
-npm run test:corpus --prefix tools/page-language
+npm run pages --prefix tools/page-language
+npm run pages --prefix tools/page-language -- --format
+npm run pages --prefix tools/page-language -- --language javascript --format
+npm run pages --prefix tools/page-language -- --rule StrStartsWithRector --write -- emhttp/plugins/dynamix/Eth0.page emhttp/plugins/dynamix/EthX.page
 ```
 
-To include real Rector runs in both suites, set up this local installation.
+The default command previews ESLint fixes and Rector refactors. `--format`
+uses Prettier and PHP CS Fixer. `--rule` selects a registered Rector rule and
+defaults to PHP only. All modes use the same source-range checks as the editor.
+
+Install the PHP tools locally with Composer, or pass `--rector` and
+`--php-formatter` to point to existing installations.
 
 ```sh
-mkdir -p tools/page-language/.local-rector
+mkdir -p tools/page-language/.local-rector tools/page-language/.local-formatter
 composer --working-dir=tools/page-language/.local-rector require --no-interaction --no-plugins --no-scripts rector/rector:2.9.6
+composer --working-dir=tools/page-language/.local-formatter require --no-interaction --no-plugins --no-scripts friendsofphp/php-cs-fixer:3.95.33
+```
+
+## Test locally
+
+Run the unit, editor protocol, and repository-wide round-trip tests from the
+repository root. Set the tool paths to exercise real PHP fixes and formatting.
+
+```sh
 export UNRAID_PAGE_TEST_RECTOR="$PWD/tools/page-language/.local-rector/vendor/bin/rector"
+export UNRAID_PAGE_TEST_FORMATTER="$PWD/tools/page-language/.local-formatter/vendor/bin/php-cs-fixer"
 npm test --prefix tools/page-language
 npm run test:corpus --prefix tools/page-language
 ```

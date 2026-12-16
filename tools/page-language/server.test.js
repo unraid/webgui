@@ -97,17 +97,19 @@ test('offers scoped fix-all edits for unsaved pages and drops stale actions', { 
     });
     client.listen();
     const rectorPath = process.env.UNRAID_PAGE_TEST_RECTOR;
+    const phpFormatterPath = process.env.UNRAID_PAGE_TEST_FORMATTER;
     const result = await client.sendRequest('initialize', {
         processId: process.pid,
         capabilities: { textDocument: { codeAction: { resolveSupport: { properties: ['edit'] } } } },
         rootUri: null,
-        initializationOptions: { phpPath: process.env.UNRAID_PAGE_TEST_PHP, rectorPath },
+        initializationOptions: { phpPath: process.env.UNRAID_PAGE_TEST_PHP, rectorPath, phpFormatterPath },
     });
     assert.equal(result.capabilities.codeActionProvider.resolveProvider, true);
+    assert.equal(result.capabilities.documentFormattingProvider, true);
     await client.sendNotification('initialized', {});
 
     const textDocument = { uri: 'file:///unsaved.page' };
-    const source = 'Title="🧩 Disk"\n---\n<? $value = array(1); ?>\n<script>if (!!live) run();</script>\n';
+    const source = 'Title="🧩 Disk"\n---\n<? $value=array(1); ?>\n<script>if(!!live){run( );}</script>\n';
     const receiveDiagnostics = () => new Promise(resolve => {
         const subscription = client.onNotification(PublishDiagnosticsNotification.type, message => {
             subscription.dispose();
@@ -145,6 +147,15 @@ test('offers scoped fix-all edits for unsaved pages and drops stale actions', { 
         const both = await getAction('source.fixAll.unraidPage');
         assert.equal(await apply(both, 1), source.replace('array(1)', '[1]').replace('!!live', 'live'));
     }
+
+    const formatted = await client.sendRequest('textDocument/formatting', {
+        textDocument, options: { tabSize: 2, insertSpaces: true },
+    });
+    const expectedFormatting = source.replace('if(!!live){run( );}', 'if (!!live) {\n  run();\n}');
+    assert.equal(
+        TextDocument.applyEdits(TextDocument.create(textDocument.uri, 'unraid-page', 1, source), formatted),
+        phpFormatterPath ? expectedFormatting.replace('$value=array', '$value = array') : expectedFormatting,
+    );
 
     const updated = receiveDiagnostics();
     await client.sendNotification('textDocument/didChange', {
