@@ -18,6 +18,7 @@ const frame = source.match(/<iframe id="dockerInstallProgress"[^>]+><\/iframe>/)
 const navigation = readFileSync(path.join(emhttp, 'webGui/include/DefaultPageLayout/HeadInlineJS.php'), 'utf8');
 const done = navigation.match(/function done\([\s\S]*?\n}\n/)[0];
 const fixtureToken = 'fixture-csrf-token';
+const pullStarted = '<script>addLog("Pull started");</script>';
 
 async function run() {
   const root = mkdtempSync(path.join(tmpdir(), 'docker-install-progress-'));
@@ -42,7 +43,7 @@ async function run() {
       function postToXML($post, $save) { return '<Container><Icon>fixture</Icon></Container>'; }
       function xmlToCommand($xml, $paths) { return ['/docker create', 'test-container', 'example/image']; }
       function pullImage($name, $repository) {
-        echo '<p id="pull-started">Pull started</p>';
+        echo '${pullStarted}';
         return !isset($_POST['fixtureFailure']);
       }
       function execCommand($cmd) { echo '<script>addLog("Container created");</script>'; }
@@ -77,10 +78,9 @@ async function run() {
             const html = execFileSync(process.env.PHP || 'php', ['-d', 'short_open_tag=1', '-d', 'disable_functions=_', '-r',
               '$_POST = json_decode(stream_get_contents(STDIN), true); $_SERVER["DOCUMENT_ROOT"] = getcwd(); $_SERVER["REQUEST_METHOD"] = "POST"; require $argv[1];', handler],
             { cwd: root, input: JSON.stringify(data), encoding: 'utf8' });
-            const start = '<p id="pull-started">Pull started</p>';
-            const index = html.indexOf(start);
+            const index = html.indexOf(pullStarted);
             assert.ok(index >= 0, 'the real handler should render the start of the pull');
-            const end = index + start.length;
+            const end = index + pullStarted.length;
             install = { data, finish: () => response.end(html.slice(end)) };
             response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
             response.write(html.slice(0, end));
@@ -102,7 +102,7 @@ async function run() {
         } else if (pathname.endsWith('/AddContainer') || pathname.endsWith('/UpdateContainer')) {
           response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(`<!doctype html><html><head>
             <link rel="stylesheet" href="/${plugin}/sheets/AddContainer.css">
-            <style>html{font-size:16px}body{font-size:1rem}h2{font-size:1em}</style>
+            <style>html{font-size:62.5%}h2{font-size:16px}</style>
             <script src="/dynamix.js"></script><script type="module" src="/header.js"></script>
             <script>${prepareConfig}\n${done}\nfunction openTerminal(...args) { window.logArgs = args; }</script>
             </head><body><unraid-header><h2>Docker setup</h2></unraid-header>
@@ -133,11 +133,12 @@ async function run() {
 
     for (const scenario of [
       { route: '/Apps/AddContainer', finishAt: '/Apps' },
-      { route: '/Docker/UpdateContainer', finishAt: '/Docker', edits: true },
+      { route: '/Docker/UpdateContainer', finishAt: '/Docker', edits: true, largeText: true },
       { route: '/Docker/AddContainer', finishAt: '/Docker', fails: true },
     ]) {
       install = undefined;
       await page.goto(origin + scenario.route);
+      if (scenario.largeText) await page.addStyleTag({ content: 'html{font-size:68.75%}' });
       if (scenario.fails) {
         await page.locator('form').evaluate(form => {
           const error = document.createElement('input');
@@ -150,6 +151,7 @@ async function run() {
       await page.getByRole('button', { name: 'Apply' }).click();
       const progress = page.frameLocator('#dockerInstallProgress');
       await expect(progress.getByText('Pull started')).toBeVisible();
+      await expect(progress.locator('#logBody')).toHaveCSS('font-size', scenario.largeText ? '13.2px' : '12px');
       await expect(page).toHaveURL(origin + scenario.route);
       await expect(page.locator('#canvas')).toBeHidden();
       assert.equal(await page.evaluate(() => !!customElements.get('unraid-header')), true);
