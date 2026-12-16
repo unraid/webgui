@@ -266,7 +266,8 @@ function validatePostedTemplateValues($xml, $post) {
 function xmlToVar($xml, &$repairFields = null) {
   global $subnet;
   $issues = [];
-  $xml                                 = is_file($xml) ? simplexml_load_file($xml) : simplexml_load_string($xml);
+  // Read the exact file before XML parsing. libxml interprets percent escapes in paths.
+  $xml                                 = simplexml_load_string(is_file($xml) ? file_get_contents($xml) : $xml);
   $out                                 = [];
   $out['Name']                         = preg_replace('/\s+/', '', xml_decode($xml->Name));
   $out['Repository']                   = xml_decode($xml->Repository);

@@ -19,10 +19,12 @@ function fixture($name, $contents) {
   file_put_contents($path, $contents);
 }
 
-function endpoint($script, $post, $get = []) {
+function endpoint($script, $post, $get = [], $socketUnavailable = false) {
   global $root, $repo;
   $process = proc_open(
-    [PHP_BINARY, '-d', 'short_open_tag=1', '-d', 'display_errors=stderr', '-d', 'disable_functions=exec,popen,shell_exec,system,passthru,proc_open', "$root/run.php", $root, "$repo/$script", json_encode($post), json_encode($get)],
+    [PHP_BINARY, '-d', 'short_open_tag=1', '-d', 'display_errors=stderr',
+      '-d', 'disable_functions=exec,popen,shell_exec,system,passthru,proc_open,stream_socket_client',
+      "$root/run.php", $root, "$repo/$script", json_encode($post), json_encode($get), (string)$socketUnavailable],
     [0 => ['pipe','r'], 1 => ['pipe','w'], 2 => ['pipe','w']], $pipes, $root
   );
   check(is_resource($process), 'Endpoint process must start');
@@ -42,6 +44,7 @@ try {
 $docroot = $argv[1];
 $_POST = json_decode($argv[3], true, 512, JSON_THROW_ON_ERROR);
 $_GET = json_decode($argv[4], true, 512, JSON_THROW_ON_ERROR);
+$socketUnavailable = $argv[5] === '1';
 $_SERVER['REQUEST_METHOD'] = $_GET ? 'GET' : 'POST';
 $_SERVER['DOCUMENT_ROOT'] = $docroot;
 class TestThemeHelper { function isLightTheme() { return true; } }
@@ -54,13 +57,22 @@ RUN);
   fixture('webGui/include/Helpers.php', <<<'STUB'
 <?php
 function _var($array, $key, $default = '') { return $array[$key] ?? $default; }
-function unscript($value) { return $value; }
 function parse_plugin_cfg(...$args) { return ['dockercfg'=>['DOCKER_AUTHORING_MODE'=>'no']]; }
 function exec($command, &$output = null, &$status = null) {
-  if ($_SERVER['REQUEST_METHOD'] !== 'GET') throw new RuntimeException('Unexpected command execution');
+  global $socketUnavailable;
+  $fixtureProbe = $socketUnavailable && preg_match('/^(docker network ls |cat \/sys\/devices\/system\/cpu\/|grep -Pom2 )/', $command);
+  if ($_SERVER['REQUEST_METHOD'] !== 'GET' && !$fixtureProbe) throw new RuntimeException('Unexpected command execution');
   $output = [];
   $status = 1;
   return '';
+}
+function stream_socket_client($url, &$errno, &$errstr) {
+  global $socketUnavailable;
+  if (!$socketUnavailable || $url !== 'unix:///var/run/docker.sock') throw new RuntimeException('Unexpected socket connection');
+  $errno = 2;
+  $errstr = 'No such file or directory';
+  trigger_error("Connection failed: $errstr", E_USER_WARNING);
+  return false;
 }
 function mk_option($selected, $value, $label) { return '<option>'.htmlspecialchars($label).'</option>'; }
 function my_explode($separator, $text) { return array_pad(explode($separator, $text, 2), 2, ''); }
@@ -68,13 +80,21 @@ function my_preg_split($pattern, $text) { return array_pad(preg_split($pattern, 
 function autov($path, ...$args) { return $path; }
 function file_put_contents_atomic($path, $contents) { file_put_contents($path, $contents); }
 STUB);
+  file_put_contents("$root/webGui/include/Helpers.php", "\nrequire_once ".var_export("$repo/emhttp/webGui/include/Secure.php", true).";\n", FILE_APPEND);
   fixture('webGui/include/Wrappers.php', "<?php require_once __DIR__.'/Helpers.php';");
   fixture('webGui/include/Translations.php', '<?php');
   fixture('state/var.ini', "NAME=test-host\ntimeZone=UTC\ncsrf_token=test\n");
   fixture('plugins/dynamix.docker.manager/log.htm', '<div>Test log</div>');
-  fixture('plugins/dynamix.docker.manager/include/DockerClient.php', '<?php require_once '.var_export("$repo/emhttp/plugins/dynamix.docker.manager/include/Helpers.php", true).";\n".<<<'STUB'
+  $dockerInclude = "$repo/emhttp/plugins/dynamix.docker.manager/include";
+  fixture('plugins/dynamix.docker.manager/include/Helpers.php', '<?php require_once '.var_export("$dockerInclude/Helpers.php", true).';');
+  fixture('plugins/dynamix.docker.manager/include/CpuIsolation.php', '<?php');
+  fixture('plugins/dynamix.docker.manager/include/DockerClient.php', '<?php $productionDockerClient = '.var_export("$dockerInclude/DockerClient.php", true).";\n".<<<'STUB'
+if ($socketUnavailable) require_once $productionDockerClient;
 $dockerManPaths = ['templates-user' => "$docroot/templates", 'images' => "$docroot/images"];
+if (!$socketUnavailable) {
+require_once __DIR__.'/Helpers.php';
 class DockerClient {
+  function __construct(...$args) {}
   function getDockerContainers() {
     if ($_SERVER['REQUEST_METHOD'] === 'GET') return [];
     return [['Name'=>'first','CPUset'=>'0'], ['Name'=>'second','CPUset'=>'0']];
@@ -102,6 +122,7 @@ class DockerUtil {
   static function network($custom) { return ['bridge' => true]; }
   static function cpus() { return ['0', '1']; }
   static function host() { return '127.0.0.1'; }
+}
 }
 STUB);
 
@@ -197,6 +218,20 @@ STUB);
   check(!$badRequest && xmlToVar($nestedPath)['ExtraParams'] === $nested['contExtraParams'], 'Confirmed repair updates the reviewed template in place');
   check(!is_file("$root/templates/my-nested-value.xml"), 'Nested repair must not create a duplicate template');
 
+  foreach (['A&B.xml', 'A+B.xml', 'spaces [é].xml', "Owner's.xml", 'A%2BB.xml'] as $name) {
+    fixture("templates/group/$name", postToXML(templatePost($bad)));
+    parse_str(http_build_query(['xmlTemplate'=>"user:$root/templates/group/$name"]), $query);
+    [$body, $badRequest] = endpoint($create, [], $query);
+    @$html->loadHTML('<meta charset="utf-8">'.$body);
+    $xpath = new DOMXPath($html);
+    $source = $xpath->query('//input[@name="sourceTemplate"]')->item(0)?->getAttribute('value');
+    check(!$badRequest && $source === "group/$name" && str_contains($body, 'name="confirmTemplateRepair"'), "Picker must open the exact path and show repair for $name");
+    $repair = $corrected;
+    $repair['sourceTemplate'] = $source;
+    [$body, $badRequest] = endpoint($create, $repair);
+    check(!$badRequest && xmlToVar("$root/templates/$source")['ExtraParams'] === $repair['contExtraParams'], "Confirmed repair must save in place for $name");
+  }
+
   // A batch CPU assignment is all-or-nothing with respect to validation.
   // First template is valid; second must prevent both writes.
   $first = templatePost();
@@ -234,6 +269,15 @@ STUB);
   check(str_contains($errors[0], 'first') && str_contains($errors[0], 'Config #1 Value'), 'JSON identifies the first affected field');
   check(str_contains($errors[1], 'second') && str_contains($errors[1], 'Extra Parameters'), 'JSON identifies the second affected field');
   check(str_contains($errors[2], 'missing'), 'JSON identifies a missing template');
+
+  fixture('templates/my-first.xml', $firstXml);
+  [$body, $badRequest] = endpoint($create, [
+    'updateContainer'=>'yes','ct'=>['first','second'],'confirmed'=>'yes','mute'=>'yes','format'=>'json'
+  ], socketUnavailable:true);
+  $errors = json_decode($body, true, 512, JSON_THROW_ON_ERROR)['errors'];
+  check($badRequest && count($errors) === 2, 'Unavailable Docker must return both errors as JSON with HTTP 400');
+  check(str_contains($errors[0], 'first') && str_contains($errors[0], 'Could not connect to Docker'), 'JSON identifies the container and connection failure');
+  check(str_contains($errors[1], 'second') && str_contains($errors[1], 'Extra Parameters'), 'Socket failure preserves other template diagnostics');
   echo "Docker template endpoint regressions passed.\n";
 } finally {
   $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);

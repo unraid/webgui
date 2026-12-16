@@ -99,7 +99,7 @@ function editContainer(container, template) {
   var path = location.pathname;
   var x = path.indexOf('?');
   if (x!=-1) path = path.substring(0, x);
-  location = path+'/UpdateContainer?xmlTemplate=edit:'+template;
+  location = path+'/UpdateContainer?xmlTemplate=edit:'+encodeURIComponent(template);
 }
 function updateContainer(container) {
   swal({
