@@ -43,8 +43,17 @@ check($parsed['Config'][0]['Value'] === 'ordinary fallback', 'An empty value use
 
 assertRejected(templateXml($extra.' --label="note=<example>"'), 'Mixed extra parameters', 'ExtraParams');
 assertRejected(templateXml('', 'note=<example>'), 'Post arguments');
-assertRejected(templateXml('', '', 'Sender <example>'), 'Config value');
-assertRejected(templateXml('', '', '', 'Sender <example>'), 'Config default');
+$label = templatePost('', '', 'Sender <example>');
+$label['confType'] = ['Label'];
+assertRejected(postToXML($label), 'Restricted Config value');
+$label['confValue'] = [''];
+$label['confDefault'] = ['Sender <example>'];
+assertRejected(postToXML($label), 'Restricted Config default');
+check(xmlToVar(templateXml('', '', 'Sender <example>'))['Config'][0]['Value'] === 'Sender <example>',
+  'Upstream literal variable value support is retained');
+$choices = templatePost('', '', '', 'first|second');
+check(validatePostedTemplateValues(postToXML($choices), $choices)['Config'][0]['Value'] === 'first',
+  'Empty variable value still uses the first configured choice');
 assertRejected(templateXml('', '', 'plain', 'fallback', 'name<example>'), 'Config target');
 assertRejected(templateXml('', '', 'one &amp; two'), 'Literal entity in Config value', 'Config #1 Value');
 $spaced = '--label="note=one  two"  --health-cmd="true 2>&1"';
@@ -92,7 +101,7 @@ $fragments = [
   "--name='value-test'", "--net='bridge'", "--ip='192.0.2.10'", "--cpuset-cpus='0,1'",
   "--memory='256m'", "-e 'DEMO'='example-value'", "-l 'demo.label'='label-value'",
   "-p '8080:80/tcp'", "-v '/example/data':'/data':'rw'", "--device='/dev/example'",
-  "--restart=no", "'example' plain-argument",
+  "--restart=no", "-- 'example' plain-argument",
 ];
 $last = -1;
 foreach ($fragments as $fragment) {

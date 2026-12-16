@@ -234,6 +234,11 @@ function dockerTemplateValueMessage(DockerTemplateValueException $error, $contai
   return $container !== '' ? $container.': '.$message : $message;
 }
 
+function dockerTemplateConfigValue($value, $default, $type) {
+  if (strlen($value)) return $value;
+  return $type === 'Variable' ? explode('|', $default, 2)[0] : $default;
+}
+
 // The submitted values are available when saving from the editor. Check the
 // XML round trip as well as the runtime filter (legacy XML may be encoded
 // differently). Preserve the existing MAC and empty-value fallback rules.
@@ -247,7 +252,7 @@ function validatePostedTemplateValues($xml, $post) {
   foreach ($parsed['Config'] as $index => $config) {
     $default = $post['confDefault'][$index];
     $value = $post['confValue'][$index];
-    $expected = ['Default'=>$default, 'Value'=>strlen($value) ? $value : $default, 'Target'=>$post['confTarget'][$index]];
+    $expected = ['Default'=>$default, 'Value'=>dockerTemplateConfigValue($value, $default, $post['confType'][$index]), 'Target'=>$post['confTarget'][$index]];
     foreach ($expected as $field => $input) {
       if (($config[$field] ?? '') !== $input) $issues[] = 'Config #'.($index + 1).' '.$field;
     }
@@ -315,12 +320,13 @@ function xmlToVar($xml, &$repairFields = null) {
     foreach ($xml->Config as $config) {
       $c = [];
       $index = count($out['Config']) + 1;
+      $isVariable = (string)$config['Type'] === 'Variable';
       $decodedValue = xml_decode($config);
-      // SimpleXML has already decoded Config element text. A second decode
-      // must not silently change literal entities in the submitted value.
+      // SimpleXML has already decoded Config element text.
       if ($decodedValue !== strval($config)) $issues[] = "Config #$index Value";
-      $c['Value'] = strlen($decodedValue) ? $decodedValue : xml_decode($config['Default']);
+      $c['Value'] = dockerTemplateConfigValue($decodedValue, xml_decode($config['Default']), xml_decode($config['Type']));
       foreach ($config->attributes() as $key => $value) {
+        $literal = $isVariable && in_array($key, ['Default', 'Value'], true);
         $value = xml_decode($value);
         if ($key == 'Mode') {
           switch (xml_decode($config['Type'])) {
@@ -332,7 +338,9 @@ function xmlToVar($xml, &$repairFields = null) {
             break;
           }
         }
-        $c[$key] = strip_tags(html_entity_decode($value));
+        $c[$key] = $literal
+          ? $value
+          : strip_tags(html_entity_decode($value));
         if (in_array($key, ['Target','Default','Value'], true) && $c[$key] !== $value) {
           $issues[] = "Config #$index $key";
         }
@@ -466,7 +474,9 @@ function xmlToVar($xml, &$repairFields = null) {
 }
 
 function xmlSecurity(&$template) {
-  foreach ($template as &$element) {
+  foreach ($template as $key => &$element) {
+    // Variable values and choices are literal text, encoded by the form.
+    if (($template['Type'] ?? '') === 'Variable' && in_array($key, ['Default', 'Value'], true)) continue;
     if (is_array($element)) {
       xmlSecurity($element);
     } else {
@@ -516,13 +526,13 @@ function xmlToCommand($xml, $create_paths=false) {
   $Labels        = [''];
   $Devices       = [''];
   // Bind Time
-  $Variables[]   = 'TZ="'.preg_replace('/\s\s+/', ' ', $var['timeZone']).'"';
+  $Variables[]   = escapeshellarg('TZ='.$var['timeZone']);
   // Add HOST_OS variable
   $Variables[]   = 'HOST_OS="Unraid"';
   // Add HOST_HOSTNAME variable
-  $Variables[]   = 'HOST_HOSTNAME="'.preg_replace('/\s\s+/', ' ', $var['NAME']).'"';
+  $Variables[]   = escapeshellarg('HOST_HOSTNAME='.$var['NAME']);
   // Add HOST_CONTAINERNAME variable
-  $Variables[]   = 'HOST_CONTAINERNAME="'.$xml['Name'].'"';
+  $Variables[]   = escapeshellarg('HOST_CONTAINERNAME='.$xml['Name']);
   // Docker labels for WebUI and Icon
   $Labels[]      = 'net.unraid.docker.managed=dockerman';
   if (strlen($xml['WebUI']))  $Labels[] = 'net.unraid.docker.webui='.escapeshellarg($xml['WebUI']);
@@ -676,7 +686,7 @@ function xmlToCommand($xml, $create_paths=false) {
     if ($part !== '') $cmd .= ' '.$part;
   }
   if ($xml['ExtraParams'] !== '') $cmd .= ' '.$xml['ExtraParams'];
-  $cmd .= ' '.escapeshellarg($xml['Repository']);
+  $cmd .= ' -- '.escapeshellarg($xml['Repository']);
   if ($xml['PostArgs'] !== '') $cmd .= ' '.$xml['PostArgs'];
   return [$cmd, $xml['Name'], $xml['Repository']];
 }

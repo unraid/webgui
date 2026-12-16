@@ -244,7 +244,7 @@ function VMClone(uuid, name){
         var overwrite = box.find('#Overwrite').prop('checked') ? 'yes' : 'no';
         var free = box.find('#Free').prop('checked') ? 'yes' : 'no';
         var regenmac = box.find('#Regenmac').prop('checked') ? 'yes' : 'no';
-        scripturl =  "VMClone.php " + encodeURIComponent("/usr/local/emhttp/plugins/dynamix.vm.manager/include/VMClone.php&" + $.param({action:"clone", name:name, clone:clone, overwrite:overwrite, edit:edit, start:start, free:free, regenmac:regenmac}));
+        scripturl =  "VMClone.php " + encodeURIComponent("/usr/local/emhttp/plugins/dynamix.vm.manager/include/VMClone.php&" + $.param({action:"clone", name:name, clone:clone, overwrite:overwrite, edit:edit, start:start, free:free, regenmac:regenmac})).replace(/'/g, "%27");
         openVMAction((scripturl),"VM Clone", "dynamix.vm.manager", "loadlist");
         box.dialog('close');
       },
@@ -394,7 +394,7 @@ function selectblock(uuid, name, snaps, opt, getlist, state){
         var targettop = box.find("#targetblocktop").prop('value');
         pivot = box.find('#targetpivot').prop('checked') ? 'yes' : 'no';
         delete_file = box.find('#targetdelete').prop('checked') ? 'yes' : 'no';
-        Ajaxurl =  "VMAjaxCall.php " + encodeURIComponent("/usr/local/emhttp/plugins/dynamix.vm.manager/include/VMajax.php&" + $.param({action:opt, name:name, targetbase:targetbase, targettop:targettop, snapshotname:target, remove:remove, targetpivot:pivot, removemeta:removemeta, targetdelete:delete_file}));
+        Ajaxurl =  "VMAjaxCall.php " + encodeURIComponent("/usr/local/emhttp/plugins/dynamix.vm.manager/include/VMajax.php&" + $.param({action:opt, name:name, targetbase:targetbase, targettop:targettop, snapshotname:target, remove:remove, targetpivot:pivot, removemeta:removemeta, targetdelete:delete_file})).replace(/'/g, "%27");
         openVMAction((Ajaxurl),"Block Commit", "dynamix.vm.manager", "loadlist");
         box.dialog('close');
       },

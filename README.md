@@ -19,3 +19,28 @@ We recommend using VS Code with the following plugins:
 * Install [DavidAnson.vscode-markdownlint](https://marketplace.visualstudio.com/items?itemName=DavidAnson.vscode-markdownlint) and when reasonable, implement its recommendations for markdown code.
 * Install [foxundermoon.shell-format](https://marketplace.visualstudio.com/items?itemName=foxundermoon.shell-format) and [timonwong.shellcheck](https://marketplace.visualstudio.com/items?itemName=timonwong.shellcheck) and when reasonable, implement their recommendations when making changes to bash scripts.
 * Install [esbenp.prettier-vscode](https://marketplace.visualstudio.com/items?itemName=esbenp.prettier-vscode) and when reasonable, use it for formatting files.
+
+### PR static analysis
+
+The **WebGUI static analysis** check runs on the PR's GitHub merge commit. It
+checks changed files and puts diagnostics on the relevant files and lines.
+The job summary shows how many files each check covered.
+
+| Check | Coverage | Fails the job on |
+| --- | --- | --- |
+| PHP syntax | `.php` files and PHP shebang scripts. Short tags are enabled. | PHP parse or compile errors. |
+| Page validation | `.page` and `.page-` files. Checks INI headers, `Cond` expressions, and embedded PHP. | Invalid headers, condition expressions, or embedded PHP. Duplicate directives appear as warnings. |
+| JavaScript syntax | Standalone `.js`, `.mjs`, and `.cjs` files. | JavaScript parse errors. |
+| ShellCheck | `.sh` and shell shebang scripts. Existing findings are matched against the target baseline, including across renames. | New ShellCheck errors. New warnings appear as annotations. |
+
+From the repository root, run the same checks with Python 3.9+, PHP 8.4 with
+Tokenizer, Node.js 24, and ShellCheck on `PATH`.
+
+```sh
+python3 .github/scripts/check-pr.py --base origin/master
+```
+
+Use your PR's target branch for `--base`. The command checks tracked changes
+against the merge base and includes staged and unstaged edits. Stage a new file
+to include it. Run the preview plugin on an Unraid server for runtime coverage,
+including JavaScript generated inside PHP templates.

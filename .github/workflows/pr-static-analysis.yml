@@ -1,0 +1,46 @@
+name: PR Static Analysis
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-static-analysis-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  static-analysis:
+    name: WebGUI static analysis
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2.40.0
+        with:
+          php-version: '8.4'
+          extensions: tokenizer
+          coverage: none
+          tools: none
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Test the analyzers
+        run: python3 tests/pr-static-analysis.py
+
+      - name: Test the page language server
+        run: |
+          npm ci --prefix tools/page-language --ignore-scripts
+          npm test --prefix tools/page-language
+
+      - name: Analyze changed files
+        # The first parent of the checked-out PR merge commit is its base.
+        run: python3 .github/scripts/check-pr.py --base 'HEAD^1'

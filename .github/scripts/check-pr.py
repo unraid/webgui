@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""Analyze PR files without loading WebGUI code or starting an appliance."""
+
+import argparse
+from collections import Counter
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+
+PAGE_CHECK = Path(__file__).resolve().parents[2] / "tools/page-language/parse.php"
+CHECKS = ("PHP syntax", "Page validation", "JavaScript syntax", "ShellCheck")
+SHEBANG = re.compile(rb"^#!\s*(?:\S*/)?(?:env\s+(?:-S\s+)?)?(php|bash|sh|dash|ksh)\b")
+
+
+def changed_files(base):
+    diff = subprocess.check_output([
+        "git", "diff", "--no-ext-diff", "--name-status", "-z", "--find-renames",
+        "--diff-filter=AMRT", base, "--",
+    ])
+    fields = iter(os.fsdecode(diff).split("\0")[:-1])
+    for status in fields:
+        path = next(fields)
+        if status.startswith("R"):
+            yield Path(next(fields)), path
+        else:
+            yield Path(path), None if status == "A" else path
+
+
+def script_language(source):
+    match = SHEBANG.match(source.partition(b"\n")[0])
+    return match[1].decode() if match else None
+
+
+def shell_diagnostics(source):
+    command = ["shellcheck", "--norc", "--format=json", "--severity=warning"]
+    if not script_language(source):
+        command.append("--shell=bash")  # For .sh files without a shebang.
+    result = subprocess.run([*command, "-"], input=source, capture_output=True)
+    if result.returncode not in (0, 1):
+        raise RuntimeError(result.stderr.decode(errors="replace").strip() or "ShellCheck could not run")
+    lines = source.split(b"\n")
+    for item in json.loads(result.stdout):
+        line = item["line"]
+        signature = (item["code"], item["message"], lines[line - 1].strip() if 0 < line <= len(lines) else b"")
+        yield signature, (item["level"], line, f'SC{item["code"]} {item["message"]}')
+
+
+def shell_regressions(source, previous, base):
+    baseline = Counter()
+    if previous:
+        old_source = subprocess.check_output(["git", "cat-file", "blob", f"{base}:{previous}"])
+        if Path(previous).suffix == ".sh" or script_language(old_source) in ("bash", "sh", "dash", "ksh"):
+            baseline.update(signature for signature, _ in shell_diagnostics(old_source))
+    for signature, diagnostic in shell_diagnostics(source):
+        if baseline[signature]:
+            baseline[signature] -= 1
+        else:
+            yield diagnostic
+
+
+def syntax_errors(check, path):
+    if check == "PHP syntax":
+        # Unraid defines its own _() translation function. Some PHP builds
+        # provide gettext's alias even when no php.ini is loaded.
+        command = ["php", "-n", "-d", "short_open_tag=1", "-d", "disable_functions=_", "-l", str(path.absolute())]
+        line_pattern = r" on line (\d+)"
+    else:
+        command = ["node", "--check", "--", str(path)]
+        line_pattern = r":(\d+)(?::\d+)?$"
+    result = subprocess.run(command, capture_output=True, text=True, errors="replace")
+    if result.returncode:
+        output = (result.stderr or result.stdout).strip()
+        line = re.search(line_pattern, output, re.MULTILINE)
+        message = next((row.strip() for row in output.splitlines() if "error:" in row.lower()), output)
+        yield "error", int(line[1]) if line else 1, message or f"Analyzer exited with status {result.returncode}"
+
+
+def page_errors(source):
+    result = subprocess.run(["php", str(PAGE_CHECK)], input=source, capture_output=True)
+    if result.returncode:
+        raise RuntimeError(result.stderr.decode(errors="replace").strip() or "Page checker could not run")
+    for item in json.loads(result.stdout)["diagnostics"]:
+        line = source.count(b"\n", 0, item["start"]) + 1
+        yield item["severity"], line, item["message"]
+
+
+def report(level, path, line, check, message):
+    def escape(value):
+        return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        file = escape(path.as_posix()).replace(":", "%3A").replace(",", "%2C")
+        print(f"::{level} file={file},line={line},title={check}::{escape(message)}")
+    else:
+        print(f"{path}:{line}: {level}: {check}: {message}")
+
+
+def run(base):
+    scanned = Counter()
+    findings = Counter()
+    for path, previous in changed_files(base):
+        if path.is_symlink() or not path.is_file():
+            continue
+        with path.open("rb") as file:
+            language = script_language(file.readline(256))
+        is_page = path.suffix in (".page", ".page-")
+        checks = []
+        if is_page:
+            checks.append(("Page validation", page_errors(path.read_bytes())))
+        if path.suffix == ".php" or language == "php":
+            checks.append(("PHP syntax", syntax_errors("PHP syntax", path)))
+        if path.suffix in (".js", ".mjs", ".cjs"):
+            checks.append(("JavaScript syntax", syntax_errors("JavaScript syntax", path)))
+        if path.suffix == ".sh" or language in ("bash", "sh", "dash", "ksh"):
+            checks.append(("ShellCheck", shell_regressions(path.read_bytes(), previous, base)))
+
+        for check, diagnostics in checks:
+            scanned[check] += 1
+            try:
+                for level, line, message in diagnostics:
+                    findings[check, level] += 1
+                    report(level, path, line, check, message)
+            except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as error:
+                findings[check, "error"] += 1
+                report("error", path, 1, check, str(error))
+
+    rows = ["| Check | Files | Errors | Warnings |", "| --- | ---: | ---: | ---: |"]
+    for check in CHECKS:
+        rows.append(f'| {check} | {scanned[check]} | {findings[check, "error"]} | {findings[check, "warning"]} |')
+    summary = "\n".join(rows)
+    print(summary)
+    if summary_path := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(summary_path, "a", encoding="utf-8") as output:
+            output.write(f"## WebGUI static analysis\n\n{summary}\n")
+    return int(any(findings[check, "error"] for check in CHECKS))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--base", required=True, help="PR target commit or branch")
+    args = parser.parse_args()
+    for tool in ("php", "node", "shellcheck"):
+        if shutil.which(tool) is None:
+            parser.error(f"required analyzer {tool} is missing from PATH")
+    base = subprocess.check_output(["git", "rev-parse", "--verify", "--end-of-options", f"{args.base}^{{commit}}"], text=True).strip()
+    merge_base = subprocess.check_output(["git", "merge-base", base, "HEAD"], text=True).strip()
+    return run(merge_base)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
