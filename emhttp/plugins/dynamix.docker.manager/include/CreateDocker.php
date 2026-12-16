@@ -257,9 +257,8 @@ if (isset($_POST['updateContainer']) || isset($_GET['updateContainer'])){
   }
   $invalidContainers = [];
   foreach ($containers as $value) {
-    $value = unscript(urldecode((string)$value));
-    if (!preg_match('/\\A[A-Za-z0-9][A-Za-z0-9 ._-]*\\z/D',$value)) {
-      $invalidContainers[] = $value;
+    if (!is_string($value) || !preg_match('/\\A[A-Za-z0-9][A-Za-z0-9 ._-]*\\z/D',$value)) {
+      $invalidContainers[] = is_string($value) ? $value : '[unsupported value]';
       continue;
     }
     $tmpl = $DockerTemplates->getUserTemplate($value);
@@ -329,9 +328,13 @@ if (isset($_POST['updateContainer']) || isset($_GET['updateContainer'])){
   }
   if ($invalidContainers) {
     $invalid = [];
-    foreach ($invalidContainers as $container) $invalid[] = addslashes(htmlspecialchars($container,ENT_QUOTES | ENT_SUBSTITUTE,'UTF-8'));
+    foreach ($invalidContainers as $container) {
+      $display = json_encode($container,JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+      $invalid[] = htmlspecialchars($display,ENT_QUOTES | ENT_SUBSTITUTE,'UTF-8');
+    }
     if ($echo) {
-      echo "<script>addLog('<p class=\"error\"><b>"._('Invalid container name').":</b> ".implode(', ',$invalid)."</p>');</script>";
+      $message = '<p class="error"><b>'._('Invalid container name').':</b> '.implode(', ',$invalid).'</p>';
+      echo '<script>addLog('.json_encode($message,JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE).');</script>';
       @flush();
     } else {
       http_response_code(400);
