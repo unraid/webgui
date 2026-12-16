@@ -73,7 +73,8 @@ async function run() {
           const data = Object.fromEntries(new URLSearchParams(Buffer.concat(chunks).toString()));
           if (pathname === handlerPath) {
             assert.equal(install, undefined, 'only one install request should be sent');
-            const html = execFileSync(process.env.PHP || 'php', ['-n', '-d', 'short_open_tag=1', '-d', 'disable_functions=_', '-r',
+            // Keep PHP's extension configuration so the edit handler can read its template with SimpleXML.
+            const html = execFileSync(process.env.PHP || 'php', ['-d', 'short_open_tag=1', '-d', 'disable_functions=_', '-r',
               '$_POST = json_decode(stream_get_contents(STDIN), true); $_SERVER["DOCUMENT_ROOT"] = getcwd(); $_SERVER["REQUEST_METHOD"] = "POST"; require $argv[1];', handler],
             { cwd: root, input: JSON.stringify(data), encoding: 'utf8' });
             const start = '<p id="pull-started">Pull started</p>';
