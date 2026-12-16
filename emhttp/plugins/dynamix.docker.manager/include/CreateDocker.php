@@ -35,6 +35,21 @@ $custom = DockerUtil::custom();
 $subnet = DockerUtil::network($custom);
 $cpus   = DockerUtil::cpus();
 
+function dockerTemplateEditorSnapshot($root, $path) {
+  if (!is_string($path) || $path === '' || str_contains($path, "\0")) return false;
+  $root = realpath($root);
+  $resolved = $root ? realpath($path) : false;
+  if (!$resolved || !str_starts_with($resolved, "$root/") ||
+      strtolower(pathinfo($resolved, PATHINFO_EXTENSION)) !== 'xml' || !is_file($resolved)) return false;
+  $contents = @file_get_contents($resolved);
+  if ($contents === false) return false;
+  return [
+    'path' => substr($resolved, strlen($root) + 1),
+    'hash' => hash('sha256', $contents),
+    'contents' => $contents
+  ];
+}
+
 function cpu_pinning() {
   global $xml,$cpus;
   $vcpu = explode(',',_var($xml,'CPUset'));
@@ -129,6 +144,19 @@ if (isset($_POST['contName'])) {
   $postXML = postToXML($_POST, true);
   $dry_run = isset($_POST['dryRun']) && $_POST['dryRun']=='true';
   if (!$dry_run && !headers_sent()) header('X-Accel-Buffering: no');
+  $revisionPath = $_POST['templateRevisionPath'] ?? null;
+  $revisionHash = $_POST['templateRevisionHash'] ?? null;
+  if ($revisionHash !== null || $revisionPath !== null || ($_POST['confirmTemplateRepair'] ?? '') === 'yes') {
+    $userRoot = $dockerManPaths['templates-user'];
+    $snapshot = is_string($revisionPath) ? dockerTemplateEditorSnapshot($userRoot, "$userRoot/$revisionPath") : false;
+    if (!$snapshot || !is_string($revisionHash) || !hash_equals($snapshot['hash'], $revisionHash) ||
+        (isset($_POST['sourceTemplate']) && $_POST['sourceTemplate'] !== $snapshot['path'])) {
+      http_response_code(409);
+      echo '<p class="error">'._('The saved template changed after you opened it. Reopen the editor and review the current values.').'</p>';
+      echo '<button type="button" onclick="window.parent.location.assign(window.parent.location.href)">'._('Reopen editor').'</button>';
+      goto END;
+    }
+  }
   $existing = _var($_POST,'existingContainer',false);
   $create_paths = $dry_run ? false : true;
   // Get the command line
@@ -361,10 +389,14 @@ if (isset($_POST['rmTemplate'])) {
 #########################
 
 $xmlType = $xmlTemplate = '';
+$templateRevision = false;
 if (isset($_GET['xmlTemplate'])) {
   [$xmlType, $xmlTemplate] = my_explode(':', unscript(urldecode($_GET['xmlTemplate'])));
   if (is_file($xmlTemplate)) {
-    $xml = xmlToVar($xmlTemplate);
+    if ($xmlType === 'edit' || $xmlType === 'user') {
+      $templateRevision = dockerTemplateEditorSnapshot($dockerManPaths['templates-user'], $xmlTemplate);
+    }
+    $xml = xmlToVar($templateRevision ? $templateRevision['contents'] : $xmlTemplate);
     $templateName = $xml['Name'];
     if (preg_match('/^container:(.*)/', $xml['Network'])) {
       $xml['Network'] = explode(':', $xml['Network'], 2);
@@ -1014,6 +1046,10 @@ if (isset($xml["Config"])) {
 <form markdown="1" method="POST" autocomplete="off" onsubmit="return prepareConfig(this, event.submitter)">
 <input type="hidden" name="csrf_token" value="<?=$var['csrf_token']?>">
 <input type="hidden" name="contCPUset" value="">
+<?if ($templateRevision):?>
+<input type="hidden" name="templateRevisionPath" value="<?=htmlspecialchars($templateRevision['path'])?>">
+<input type="hidden" name="templateRevisionHash" value="<?=$templateRevision['hash']?>">
+<?endif;?>
 <?if ($xmlType=='edit' && is_file($xmlTemplate) && dirname($xmlTemplate)==$dockerManPaths['templates-user']):?>
 <input type="hidden" name="sourceTemplate" value="<?=htmlspecialchars(basename($xmlTemplate))?>">
 <?endif;?>
