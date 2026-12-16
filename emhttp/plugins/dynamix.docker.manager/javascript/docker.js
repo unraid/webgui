@@ -187,11 +187,14 @@ function rebuildAll() {
   for (var i=0,d; d=docker[i]; i++) if (d.update==2) ct.push(encodeURIComponent(d.name));
   if (!ct.length) return;
   swal({
-    title:_('Proceed?'),text:_('Rebuild the listed containers?'),type:'warning',html:true,showCancelButton:true,confirmButtonText:_('Proceed'),cancelButtonText:_('Cancel')
+    title:_('Proceed?'),text:_('Rebuild the listed containers?'),type:'warning',html:true,
+    showCancelButton:true,closeOnConfirm:false,showLoaderOnConfirm:true,allowEscapeKey:false,
+    confirmButtonText:_('Proceed'),cancelButtonText:_('Cancel')
   },function(confirmed){
     if (!confirmed) return;
     var buttons = $('input[type=button]:enabled');
     var spinner = $('div.spinner.fixed');
+    var failed = false;
     buttons.prop('disabled',true);
     spinner.show('slow');
     $.ajax({
@@ -199,11 +202,8 @@ function rebuildAll() {
       method:'POST',
       dataType:'json',
       data:{updateContainer:true,mute:true,format:'json',confirmed:'yes',ct:ct}
-    }).done(function(){
-      loadlist();
     }).fail(function(xhr){
-      buttons.prop('disabled',false);
-      spinner.stop(true,true).hide();
+      failed = true;
       var errors = xhr.responseJSON && xhr.responseJSON.errors;
       swal({
         title:_('Rebuild failed'),
@@ -211,7 +211,11 @@ function rebuildAll() {
         type:'error',
         html:false
       });
-      loadlist(false,true);
+    }).always(function(){
+      buttons.prop('disabled',false);
+      spinner.stop(true,true).hide();
+      if (!failed) swal.close();
+      loadlist(false,failed);
     });
   });
 }

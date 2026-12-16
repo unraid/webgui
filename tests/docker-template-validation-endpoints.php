@@ -181,6 +181,22 @@ STUB);
   [$body, $badRequest] = endpoint($create, [], ['xmlTemplate'=>"edit:$path"]);
   check(!$badRequest && !str_contains($body, 'name="confirmTemplateRepair"'), 'Corrected template opens without a repair warning');
 
+  $nested = templatePost($bad);
+  $nested['contName'] = 'nested-value';
+  fixture('templates/group/custom.xml', postToXML($nested));
+  $nestedPath = "$root/templates/group/custom.xml";
+  [$body, $badRequest] = endpoint($create, [], ['xmlTemplate'=>"user:$nestedPath"]);
+  @$html->loadHTML($body);
+  $xpath = new DOMXPath($html);
+  $nestedSource = $xpath->query('//input[@name="sourceTemplate"]')->item(0)?->getAttribute('value');
+  check(!$badRequest && $nestedSource === 'group/custom.xml', 'Picker carries the relative path of a nested user template');
+  $nested = $corrected;
+  $nested['contName'] = 'nested-value';
+  $nested['sourceTemplate'] = $nestedSource;
+  [$body, $badRequest] = endpoint($create, $nested);
+  check(!$badRequest && xmlToVar($nestedPath)['ExtraParams'] === $nested['contExtraParams'], 'Confirmed repair updates the reviewed template in place');
+  check(!is_file("$root/templates/my-nested-value.xml"), 'Nested repair must not create a duplicate template');
+
   // A batch CPU assignment is all-or-nothing with respect to validation.
   // First template is valid; second must prevent both writes.
   $first = templatePost();

@@ -125,33 +125,44 @@ HTML;
   }
 }
 
+function savedDockerTemplatePath($root, $path) {
+  if (!is_string($path) || $path === '' || str_contains($path, "\0")) return false;
+  $resolved = realpath($path);
+  return $root && $resolved && str_starts_with($resolved, $root.'/') &&
+    strtolower(pathinfo($resolved, PATHINFO_EXTENSION)) === 'xml' && is_file($resolved) ? $resolved : false;
+}
+
 if (isset($_POST['contName'])) {
   $postXML = postToXML($_POST, true);
   $dry_run = isset($_POST['dryRun']) && $_POST['dryRun']=='true';
   $existing = _var($_POST,'existingContainer',false);
   $create_paths = $dry_run ? false : true;
   $userTmplDir = $dockerManPaths['templates-user'];
-  $sourceTemplate = _var($_POST,'sourceTemplate',false);
-  if ($sourceTemplate) $sourceTemplate = unscript(urldecode($sourceTemplate));
-  $sourceUserTemplate = $sourceTemplate && basename($sourceTemplate)==$sourceTemplate && preg_match('/^my-[^\/\\\\]+\.xml$/', $sourceTemplate);
-  if ($sourceUserTemplate) {
-    $sourceTemplate = "$userTmplDir/$sourceTemplate";
-    $sourceUserTemplate = is_file($sourceTemplate);
-  }
+  $sourceRelative = _var($_POST,'sourceTemplate','');
+  $sourceTemplate = is_string($sourceRelative) && $sourceRelative !== ''
+    ? savedDockerTemplatePath(realpath($userTmplDir), "$userTmplDir/$sourceRelative") : false;
+  $sourceUserTemplate = $sourceTemplate !== false;
   // A filtered editor preview is not permission to overwrite the original.
   // Validate both the editing source and the actual destination before paths
   // or templates can be created. Confirmation applies only to the reviewed source.
   try {
     $parsed = validatePostedTemplateValues($postXML, $_POST);
     $Name = $parsed['Name'];
+    $repairingSource = false;
+    if ($sourceUserTemplate) {
+      $sourceFields = [];
+      $source = xmlToVar($sourceTemplate, $sourceFields);
+      if ($sourceFields && ($_POST['confirmTemplateRepair'] ?? '') !== 'yes') {
+        throw new DockerTemplateValueException($sourceFields);
+      }
+      $repairingSource = $sourceFields && $source['Name'] === $Name;
+    }
     $filename = null;
     if ($Name && is_dir($userTmplDir)) {
-      $filename = ($sourceUserTemplate && $existing === $Name) ? $sourceTemplate : $DockerTemplates->getUserTemplatePath($Name);
+      $filename = $sourceUserTemplate && ($existing === $Name || $repairingSource)
+        ? $sourceTemplate : $DockerTemplates->getUserTemplatePath($Name);
     }
-    if ($sourceUserTemplate && ($_POST['confirmTemplateRepair'] ?? '') !== 'yes') {
-      xmlToVar($sourceTemplate);
-    }
-    if ($filename && is_file($filename) && (!$sourceUserTemplate || $filename !== $sourceTemplate)) {
+    if ($filename && is_file($filename) && realpath($filename) !== $sourceTemplate) {
       xmlToVar($filename);
     }
     [$cmd, $Name, $Repository] = xmlToCommand($postXML, $create_paths);
@@ -319,6 +330,7 @@ if (isset($_POST['updateContainer']) || isset($_GET['updateContainer'])){
     $oldContainerInfo = $DockerClient->getContainerDetails($Name);
     // determine if the container is still running
     $startContainer = false;
+    $Net_Container = '';
     if (!empty($oldContainerInfo) && !empty($oldContainerInfo['State']) && !empty($oldContainerInfo['State']['Running'])) {
       // since container was already running, put it back it to a running state after update
       $cmd = str_replace('/docker create ', '/docker run -d ', $cmd);
@@ -344,7 +356,7 @@ if (isset($_POST['updateContainer']) || isset($_GET['updateContainer'])){
       }
     }
     // force kill container if still running after time-out
-    if (empty($_GET['communityApplications'])) removeContainer($Name, $echo);
+    if (empty($_GET['communityApplications'])) removeContainer($Name, cache:$echo, echo:$echo);
     // Extract real Entrypoint and Cmd from container for Tailscale
     if ($TS_Enabled == 'true') {
       // Create preliminary base container but don't run it
@@ -358,8 +370,14 @@ if (isset($_POST['updateContainer']) || isset($_GET['updateContainer'])){
       // Remove preliminary container
       exec("/usr/local/emhttp/plugins/dynamix.docker.manager/scripts/docker rm " . escapeshellarg($Name));
     }
-    execCommand($cmd, $echo);
-    connectExtraNetworks($Name, getXmlVal($xml, "ExtraNetworks"), $Network, $echo);
+    $recreated = execCommand($cmd, $echo);
+    if ($json && !$recreated) {
+      $templateErrors[] = $value.': '._('Could not recreate container');
+      $DockerClient->flushCaches();
+      continue;
+    }
+    $connected = connectExtraNetworks($Name, getXmlVal($xml, "ExtraNetworks"), $Network, $echo);
+    if ($json && !$connected) $templateErrors[] = $value.': '._('Could not connect all configured networks');
     if ($startContainer) addRoute($Name); // add route for remote WireGuard access
     $DockerClient->flushCaches();
     $newImageID = $DockerClient->getImageID($Repository);
@@ -1066,8 +1084,10 @@ if (isset($xml["Config"])) {
 </div>
 <?endif;?>
 
-<?if (($xmlType=='edit' || ($xmlType=='user' && $repairFields)) && is_file($xmlTemplate) && dirname($xmlTemplate)==$dockerManPaths['templates-user']):?>
-<input type="hidden" name="sourceTemplate" value="<?=htmlspecialchars(basename($xmlTemplate))?>">
+<?$savedTemplateRoot = realpath($dockerManPaths['templates-user']);
+$reviewedTemplate = savedDockerTemplatePath($savedTemplateRoot, $xmlTemplate);
+if ($reviewedTemplate && ($xmlType=='edit' || ($xmlType=='user' && $repairFields))):?>
+<input type="hidden" name="sourceTemplate" value="<?=htmlspecialchars(substr($reviewedTemplate, strlen($savedTemplateRoot) + 1))?>">
 <?endif;?>
 <?if ($xmlType=='edit'):?>
 <?if ($DockerClient->doesContainerExist($templateName)):?>
