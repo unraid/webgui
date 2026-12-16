@@ -55,7 +55,6 @@ function prepareService(el, name) {
       if ($(this).is(':selected')) {
         if (include.length) include += '\\n';
         include += $(this).val();
-        $(this).removeAttr('selected');
       }
     });
     vars += $(this).attr('name')+'="'+include+"\"\n";
