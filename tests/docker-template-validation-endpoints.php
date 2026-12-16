@@ -34,9 +34,8 @@ function endpoint($script, $post, $get = [], $socketUnavailable = false) {
   $errors = stream_get_contents($pipes[2]);
   fclose($pipes[2]);
   check(proc_close($process) === 0, "Endpoint failed: $errors");
-  check(preg_match('/^HTTP=(400|409|200)?\n$/D', $errors, $status), "Unexpected endpoint diagnostics: $errors");
-  $status = (int)($status[1] ?? 200);
-  return [$body, $status >= 400, $status];
+  check(preg_match('/^HTTP=(?:400|200)?\n$/D', $errors), "Unexpected endpoint diagnostics: $errors");
+  return [$body, str_contains($errors, 'HTTP=400')];
 }
 
 try {
@@ -152,9 +151,7 @@ STUB);
   @$html->loadHTML($body);
   $xpath = new DOMXPath($html);
   $source = $xpath->query('//input[@name="sourceTemplate"]')->item(0);
-  $sourceHash = $xpath->query('//input[@name="sourceTemplateHash"]')->item(0)?->getAttribute('value');
   check(!$badRequest && $source?->getAttribute('value') === 'my-value-test.xml', 'User template picker must carry the reviewed source');
-  check($sourceHash === hash('sha256', $original), 'Repair form must fingerprint the reviewed bytes');
   check($xpath->query('//input[@name="existingContainer"]')->length === 0, 'Picker must retain Add Container semantics');
 
   // Applying or saving a newly submitted invalid value cannot replace the
@@ -183,7 +180,6 @@ STUB);
   // the explicit confirmation. Dry run exercises the real template write only.
   $corrected = templatePost('--health-cmd="true 2>&1"', '', 'one  two');
   $corrected['sourceTemplate'] = $source->getAttribute('value');
-  $corrected['sourceTemplateHash'] = $sourceHash;
   $corrected['dryRun'] = 'true';
   [$body, $badRequest] = endpoint($create, $corrected);
   check($badRequest && str_contains($body, 'Extra Parameters'), 'Unconfirmed repair must be refused');
@@ -191,20 +187,12 @@ STUB);
   // A create/import without an edit source cannot overwrite an affected
   // destination, even with a confirmation intended for another template.
   $other = $corrected;
-  unset($other['sourceTemplate'], $other['sourceTemplateHash'], $other['existingContainer']);
+  unset($other['sourceTemplate'], $other['existingContainer']);
   $other['confirmTemplateRepair'] = 'yes';
   [$body, $badRequest] = endpoint($create, $other);
   check($badRequest && str_contains($body, 'Extra Parameters'), 'Unreviewed affected destination must be refused');
   check(file_get_contents($path) === $original, 'Destination rejection must not write template');
   $corrected['confirmTemplateRepair'] = 'yes';
-  $interveningEdit = postToXML(templatePost('', '', 'second revision'));
-  fixture('templates/my-value-test.xml', $interveningEdit);
-  foreach (['true', 'false'] as $dryRun) {
-    [$body, , $status] = endpoint($create, array_replace($corrected, ['dryRun'=>$dryRun]));
-    check($status === 409 && str_contains($body, 'changed after you opened it'), 'A stale repair form must report a conflict');
-    check(file_get_contents($path) === $interveningEdit, 'A stale repair must preserve the intervening edit');
-  }
-  fixture('templates/my-value-test.xml', $original);
   $unrelated = $corrected;
   $unrelated['contName'] = 'other';
   fixture('templates/my-other.xml', $original);
@@ -230,7 +218,6 @@ STUB);
   $nested = $corrected;
   $nested['contName'] = 'nested-value';
   $nested['sourceTemplate'] = $nestedSource;
-  $nested['sourceTemplateHash'] = $xpath->query('//input[@name="sourceTemplateHash"]')->item(0)?->getAttribute('value');
   [$body, $badRequest] = endpoint($create, $nested);
   check(!$badRequest && xmlToVar($nestedPath)['ExtraParams'] === $nested['contExtraParams'], 'Confirmed repair updates the reviewed template in place');
   check(!is_file("$root/templates/my-nested-value.xml"), 'Nested repair must not create a duplicate template');
@@ -245,7 +232,6 @@ STUB);
     check(!$badRequest && $source === "group/$name" && str_contains($body, 'name="confirmTemplateRepair"'), "Picker must open the exact path and show repair for $name");
     $repair = $corrected;
     $repair['sourceTemplate'] = $source;
-    $repair['sourceTemplateHash'] = $xpath->query('//input[@name="sourceTemplateHash"]')->item(0)?->getAttribute('value');
     [$body, $badRequest] = endpoint($create, $repair);
     check(!$badRequest && xmlToVar("$root/templates/$source")['ExtraParams'] === $repair['contExtraParams'], "Confirmed repair must save in place for $name");
   }

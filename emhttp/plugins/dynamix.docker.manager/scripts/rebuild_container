@@ -31,24 +31,8 @@ $subnet = DockerUtil::network($custom);
 $cpus   = DockerUtil::cpus();
 try {
   $tmpl = $DockerTemplates->getUserTemplate($argv[1], requireUnique:true);
-  $original = $tmpl ? @file_get_contents($tmpl) : false;
-  if ($original === false) {
-    throw new DockerTemplateSelectionException($argv[1].': '._('Configuration not found'));
-  }
-  $xml = $original;
-  $newNetwork = $argv[2] ?? '';
-  if ($newNetwork !== '') {
-    $oldNetwork = $argv[3] ?? '';
-    $template = simplexml_load_string($original);
-    if (realpath($tmpl) !== realpath($argv[4] ?? '') ||
-        !preg_match('/\A(?:br|bond|eth|wlan)[0-9]+(?:\.[0-9]+)?\z/', $newNetwork) ||
-        !$template || count($template->Network) !== 1 || (string)$template->Network !== $oldNetwork) {
-      throw new DockerTemplateSelectionException($argv[1].': '._('The saved template network changed before recovery'));
-    }
-    $template->Network = $newNetwork;
-    $xml = $template->asXML();
-  }
-  [$cmd,$name,$repository] = xmlToCommand($xml);
+  if (!$tmpl) throw new DockerTemplateSelectionException($argv[1].': '._('Configuration not found'));
+  [$cmd,$name,$repository] = xmlToCommand($tmpl);
 } catch (DockerTemplateValueException|DockerTemplateSelectionException $e) {
   $message = $e instanceof DockerTemplateValueException ? dockerTemplateValueMessage($e, $argv[1]) : $e->getMessage();
   fwrite(STDERR,$message."\n");
@@ -56,21 +40,9 @@ try {
 }
 $old = $DockerClient->getImageID($repository);
 
-if (@file_get_contents($tmpl) !== $original) {
-  fwrite(STDERR,$name.': '._('The saved template changed before the container could be rebuilt')."\n");
-  exit(1);
-}
 removeContainer($name,false,false);
-if (!execCommand(str_replace('/docker create ','/docker run -d ',$cmd),false)) {
-  fwrite(STDERR,$name.': '._('Could not recreate container')."\n");
-  exit(1);
-}
+execCommand(str_replace('/docker create ','/docker run -d ',$cmd),false);
 if (!in_array($name,$start)) stopContainer($name,false,false);
-if ($newNetwork !== '' &&
-    (@file_get_contents($tmpl) !== $original || file_put_contents_atomic($tmpl, $xml) === false)) {
-  fwrite(STDERR,$name.': '._('Could not save the recovered network to the template')."\n");
-  exit(1);
-}
 $DockerClient->flushCaches();
 $new = $DockerClient->getImageID($repository);
 if ($old && $old != $new) removeImage($old,false);
