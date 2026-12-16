@@ -71,7 +71,13 @@ switch ($data['id']) {
 			/* set full path of template file */
 			$file = $DockerTemplates->getUserTemplate($name);
 			if ( ! is_file($file) ) continue;
-			$xml = simplexml_load_file($file);
+			// Read the selected file directly so libxml cannot decode parts of its name.
+			$contents = file_get_contents($file);
+			$xml = $contents !== false ? simplexml_load_string($contents) : false;
+			if (!$xml || (string)$xml->Name !== (string)$name) {
+				$reply = ['error' => htmlspecialchars($name.': '._('Could not read container template'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')];
+				break 2;
+			}
 			if ($xml->CPUset) {
 				/* update node */
 				if ($xml->CPUset != $cpuset || strlen($xml->CPUset) != strlen($cpuset)) $xml->CPUset = $cpuset;
@@ -98,7 +104,7 @@ switch ($data['id']) {
 			$changes[] = $name;
 			/* used by UpdateTwo.php to read new assignments */
 			file_put_contents_atomic($file, $updated);
-			exec("sed -ri 's/^(<CPUset)/  \\1/;s/><(\\/Container)/>\\n  <\\1/' \"$file\""); /* aftercare */
+			exec("sed -ri 's/^(<CPUset)/  \\1/;s/><(\\/Container)/>\\n  <\\1/' ".escapeshellarg($file)); /* aftercare */
 		}
 
 		$reply = ['success' => (count($changes) ? implode(';', $changes) : '')];

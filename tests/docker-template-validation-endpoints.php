@@ -61,7 +61,8 @@ function parse_plugin_cfg(...$args) { return ['dockercfg'=>['DOCKER_AUTHORING_MO
 function exec($command, &$output = null, &$status = null) {
   global $socketUnavailable;
   $fixtureProbe = $socketUnavailable && preg_match('/^(docker network ls |cat \/sys\/devices\/system\/cpu\/|grep -Pom2 )/', $command);
-  if ($_SERVER['REQUEST_METHOD'] !== 'GET' && !$fixtureProbe) throw new RuntimeException('Unexpected command execution');
+  $cpuFormatting = str_starts_with($command, "sed -ri 's/^(<CPUset)");
+  if ($_SERVER['REQUEST_METHOD'] !== 'GET' && !$fixtureProbe && !$cpuFormatting) throw new RuntimeException('Unexpected command execution');
   $output = [];
   $status = 1;
   return '';
@@ -97,7 +98,7 @@ class DockerClient {
   function __construct(...$args) {}
   function getDockerContainers() {
     if ($_SERVER['REQUEST_METHOD'] === 'GET') return [];
-    return [['Name'=>'first','CPUset'=>'0'], ['Name'=>'second','CPUset'=>'0']];
+    return [['Name'=>'first','CPUset'=>'0'], ['Name'=>'second','CPUset'=>'0'], ['Name'=>'cpu-percent','CPUset'=>'0']];
   }
   function doesContainerExist($name) {
     if ($_SERVER['REQUEST_METHOD'] !== 'GET') throw new RuntimeException('Unexpected Docker action');
@@ -109,6 +110,8 @@ class DockerUpdate {}
 class DockerTemplates {
   function getUserTemplatePath($name) { global $docroot; return "$docroot/templates/my-$name.xml"; }
   function getUserTemplate($name) {
+    global $docroot;
+    if ($name === 'cpu-percent') return "$docroot/templates/cpu/A%2BB.xml";
     $path = $this->getUserTemplatePath($name);
     return is_file($path) ? $path : false;
   }
@@ -254,6 +257,21 @@ STUB);
   [$body] = endpoint('emhttp/plugins/dynamix/include/UpdateTwo.php', ['id'=>'ct','name'=>'second']);
   $reply = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
   check(str_contains($reply['error'] ?? '', 'second') && str_contains($reply['error'] ?? '', 'Extra Parameters'), 'Runtime CPU update must refuse invalid template');
+
+  $cpuTemplate = $first;
+  $cpuTemplate['contName'] = 'cpu-percent';
+  fixture('templates/cpu/A%2BB.xml', postToXML($cpuTemplate));
+  $sibling = postToXML(array_replace($first, ['contName'=>'cpu-plus', 'confValue'=>['sibling value']]));
+  fixture('templates/cpu/A+B.xml', $sibling);
+  [$body] = endpoint('emhttp/plugins/dynamix/include/UpdateOne.php', [
+    'data' => json_encode(['id'=>'ct','names'=>'cpu-percent','cpus'=>['cpu-percent:1'=>'on'],'cores'=>[]])
+  ]);
+  $reply = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
+  $saved = simplexml_load_string(file_get_contents("$root/templates/cpu/A%2BB.xml"));
+  check(($reply['success'] ?? '') === 'cpu-percent' && (string)$saved->CPUset === '1', 'CPU update must save the assignment to the selected template');
+  check((string)$saved->Name === 'cpu-percent', 'CPU update must preserve the selected template identity');
+  check((string)$saved->Config === $first['confValue'][0], 'CPU update must preserve the selected template values');
+  check(file_get_contents("$root/templates/cpu/A+B.xml") === $sibling, 'CPU update must leave the sibling template alone');
 
   // In a muted batch update, every invalid container gets an actionable error.
   $first['confValue'] = ['one &amp; two'];
