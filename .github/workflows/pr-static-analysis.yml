@@ -42,6 +42,5 @@ jobs:
           npm test --prefix tools/page-language
 
       - name: Analyze changed files
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: python3 .github/scripts/check-pr.py --base "$BASE_SHA"
+        # The first parent of the checked-out PR merge commit is its base.
+        run: python3 .github/scripts/check-pr.py --base 'HEAD^1'
