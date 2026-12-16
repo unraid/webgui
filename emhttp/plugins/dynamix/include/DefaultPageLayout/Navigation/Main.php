@@ -19,7 +19,7 @@
             <? $pageName = $button['name']; ?>
             <? $pageActive = $task == $pageName ? " active" : ""; ?>
             <div class="nav-item<?= $pageActive ?>">
-                <a href="/<?= $pageName ?>" onclick="initab('/<?= $pageName ?>')">
+                <a href="/<?= $pageName ?>" onclick="initab('/<?= $pageName ?>', event)">
                     <?= _(_var($button, 'Name', $pageName)) ?>
                 </a>
             </div>
