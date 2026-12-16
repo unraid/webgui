@@ -830,7 +830,7 @@ class Array2XML {
 		# file is csv typeid:productid
 		#
 		if (is_file("/boot/config/VMPCIOverride.cfg")) {
-			$arrWhiteListOverride = str_getcsv(file_get_contents("/boot/config/VMPCIOverride.cfg"));
+			$arrWhiteListOverride = str_getcsv(file_get_contents("/boot/config/VMPCIOverride.cfg"), escape: '\\');
 		}
 		$arrWhiteListOverride[] = "0880:089a";
 
@@ -1778,7 +1778,7 @@ class Array2XML {
 		#Check free space.
 		write("addLog\0".htmlspecialchars(_("Checking for free space")));
 		$dirfree = disk_free_space($pathinfo["dirname"]);
-		$sourcedir = trim(shell_exec("getfattr --absolute-names --only-values -n system.LOCATION ".escapeshellarg($pathinfo["dirname"])." 2>/dev/null"));
+		$sourcedir = trim(shell_exec("getfattr --absolute-names --only-values -n system.LOCATION ".escapeshellarg($pathinfo["dirname"])." 2>/dev/null") ?? '');
 		if (!empty($sourcedir)) $repdir = str_replace('/mnt/user/', "/mnt/$sourcedir/", $pathinfo["dirname"]); else $repdir = $pathinfo["dirname"];
 		$repdirfree = disk_free_space($repdir);
 		$reflink = true;
@@ -1850,7 +1850,7 @@ class Array2XML {
 			$reptgt = $target = $disk['target'];
 			$repsrc = $source = $disk['source'];
 			if ($target == $source) { write("addLog\0".htmlspecialchars(_("New image file is same as old")));  return( false); }
-			if ($storage == "default") $sourcerealdisk = trim(shell_exec("getfattr --absolute-names --only-values -n system.LOCATION ".escapeshellarg($source)." 2>/dev/null")); else $sourcerealdisk = $storage;
+			if ($storage == "default") $sourcerealdisk = trim(shell_exec("getfattr --absolute-names --only-values -n system.LOCATION ".escapeshellarg($source)." 2>/dev/null") ?? ''); else $sourcerealdisk = $storage;
 			if (!empty($sourcerealdisk)) {
 			$reptgt = str_replace('/mnt/user/', "/mnt/$sourcerealdisk/", $target);
 			$repsrc = str_replace('/mnt/user/', "/mnt/$sourcerealdisk/", $source);
@@ -2111,7 +2111,7 @@ class Array2XML {
 			if ($storage == "default") {
 				$dirpath = $pathinfo["dirname"];
 			} else {
-				$storagelocation = trim(shell_exec("getfattr --absolute-names --only-values -n system.LOCATION ".escapeshellarg($file)." 2>/dev/null"));
+				$storagelocation = trim(shell_exec("getfattr --absolute-names --only-values -n system.LOCATION ".escapeshellarg($file)." 2>/dev/null") ?? '');
 				$dirpath= str_replace('/mnt/user/', "/mnt/$storagelocation/", $dirpath);
 			}
 			$filenew = $dirpath.'/'.$pathinfo["filename"].'.'.$name.'qcow2';
@@ -3182,7 +3182,7 @@ function getFilesystemAndReflinkMode(string $filePath): array {
     // Handle Unraid-style virtual paths
     if (strpos($dirname, '/mnt/user/') === 0) {
         error_log("Getting real disks\n");
-        $realdisk = trim(shell_exec("getfattr --absolute-names --only-values -n system.LOCATION " . escapeshellarg($dirname) . " 2>/dev/null"));
+        $realdisk = trim(shell_exec("getfattr --absolute-names --only-values -n system.LOCATION " . escapeshellarg($dirname) . " 2>/dev/null") ?? '');
         if (!empty($realdisk)) {
             $dirname = str_replace('/mnt/user/', "/mnt/$realdisk/", $dirname);
         }
