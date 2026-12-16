@@ -9,12 +9,12 @@ const { main } = require('./php-upgrade');
 const rector = process.env.UNRAID_PAGE_TEST_RECTOR;
 const php = process.env.UNRAID_PAGE_TEST_PHP || 'php';
 
-test('PHP 8.5 profile plans, checks, and applies all three source types', { skip: !rector, timeout: 30000 }, async t => {
+test('cumulative PHP 8.5 profile fixes earlier deprecations across all three source types', { skip: !rector, timeout: 30000 }, async t => {
     const repo = await mkdtemp(join(tmpdir(), 'unraid-php85-test-'));
     t.after(() => rm(repo, { recursive: true, force: true }));
     execFileSync('git', ['init', '-q'], { cwd: repo });
     const files = new Map([
-        ['plain.php', '<?php $i = (integer) 3;\n'],
+        ['plain.php', "<?php $i = (integer) 3; $csv = str_getcsv('one,two');\n"],
         ['script', '#!/usr/bin/php\n<?php $i = (integer) 3;\n'],
         ['example.page-', 'Title="Example"\n---\n<? $i = (integer) 3; ?>\n<div>Keep me</div>\n'],
     ]);
@@ -38,6 +38,10 @@ test('PHP 8.5 profile plans, checks, and applies all three source types', { skip
     for (const [name, source] of files) assert.equal(await readFile(join(repo, name), 'utf8'), source);
 
     assert.equal((await run('--write')).code, 0);
-    for (const [name, source] of files) assert.equal(await readFile(join(repo, name), 'utf8'), source.replace('(integer)', '(int)'));
+    for (const [name, source] of files) {
+        const expected = source.replace('(integer)', '(int)')
+            .replace("str_getcsv('one,two')", String.raw`str_getcsv('one,two', escape: '\\')`);
+        assert.equal(await readFile(join(repo, name), 'utf8'), expected, name);
+    }
     assert.equal((await run('--check')).code, 0);
 });

@@ -99,8 +99,9 @@ npm run test:corpus --prefix tools/page-language
 ## Preview the PHP 8.4 to 8.5 upgrade
 
 Run the checked-in [PHP 8.5 Rector profile](rector-php85.php) from the
-repository root. It runs only Rector's 8.5 rules. It scans tracked
-`.php` files, PHP shebang scripts, and `.page` templates.
+repository root. It runs Rector’s upgrade rules up to PHP 8.5, including
+fixes for earlier deprecations. It scans tracked `.php` files, PHP shebang
+scripts, and `.page` templates.
 
 ```sh
 npm run php:upgrade --prefix tools/page-language
@@ -119,6 +120,6 @@ npm --silent run php:upgrade --prefix tools/page-language -- --json --check
 ```
 
 Use the Rector 2.9.6 installation above, or pass `--rector` to point to
-another installation of that version. The profile imports that release's
-8.5-only rule set. PHP 8.5 language features in the diff require a PHP 8.5
-runtime.
+another installation of that version. The cumulative profile also suggests
+optional modernization, so review the diff before using `--write`. PHP 8.5
+language features in the diff require a PHP 8.5 runtime.

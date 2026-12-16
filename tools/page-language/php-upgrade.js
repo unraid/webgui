@@ -16,7 +16,7 @@ const shebang = /^#!\s*(?:\S*\/)?(?:env\s+(?:-S\s+)?)?php\b/;
 const pageHeader = 'Title="PHP upgrade preview"\n---\n';
 const help = `Usage: npm run php:upgrade -- [--json] [--check | --write] [--php PATH] [--rector PATH]
 
-Scan tracked PHP files, PHP shebang scripts, and .page/.page- templates with only the PHP 8.5 rules.
+Scan tracked PHP files, PHP shebang scripts, and .page/.page- templates with Rector's upgrade rules up to PHP 8.5.
 A dry run prints a diff. --json prints counts and affected paths instead. --write applies accepted edits.
 --check exits 1 if edits are proposed. Tool or validation errors exit 2.`;
 
@@ -61,10 +61,16 @@ async function planStandalone(repo, php, rector) {
         }
 
         if (staged.length) {
-            await exec(php, [
-                '-d', 'short_open_tag=1', rector, 'process', '--no-progress-bar', '--no-diffs',
-                '--config', config, ...staged.map(file => file.target),
-            ], { cwd: scratch, timeout: 180000, maxBuffer: 4 * 1024 * 1024 });
+            try {
+                await exec(php, [
+                    '-d', 'short_open_tag=1', rector, 'process', '--no-progress-bar', '--no-diffs',
+                    '--config', config, ...staged.map(file => file.target),
+                ], { cwd: scratch, timeout: 360000, maxBuffer: 4 * 1024 * 1024 });
+            } catch (error) {
+                const details = error.stderr?.trim() || error.stdout?.trim();
+                const reason = error.killed ? 'Rector exceeded the six-minute scan limit' : `Rector failed (${error.code})`;
+                throw new Error(details ? `${reason}: ${details}` : reason, { cause: error });
+            }
         }
         const changes = [];
         for (const { original, target, kind } of staged) {
