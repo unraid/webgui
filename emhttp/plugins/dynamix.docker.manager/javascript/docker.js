@@ -190,8 +190,28 @@ function rebuildAll() {
     title:_('Proceed?'),text:_('Rebuild the listed containers?'),type:'warning',html:true,showCancelButton:true,confirmButtonText:_('Proceed'),cancelButtonText:_('Cancel')
   },function(confirmed){
     if (!confirmed) return;
-    $('input[type=button]').prop('disabled',true);
-    $('div.spinner.fixed').show('slow');
-    $.post('/plugins/dynamix.docker.manager/include/CreateDocker.php',{updateContainer:true,mute:true,confirmed:'yes',ct:ct},function(){loadlist();});
+    var buttons = $('input[type=button]:enabled');
+    var spinner = $('div.spinner.fixed');
+    buttons.prop('disabled',true);
+    spinner.show('slow');
+    $.ajax({
+      url:'/plugins/dynamix.docker.manager/include/CreateDocker.php',
+      method:'POST',
+      dataType:'json',
+      data:{updateContainer:true,mute:true,format:'json',confirmed:'yes',ct:ct}
+    }).done(function(){
+      loadlist();
+    }).fail(function(xhr){
+      buttons.prop('disabled',false);
+      spinner.stop(true,true).hide();
+      var errors = xhr.responseJSON && xhr.responseJSON.errors;
+      swal({
+        title:_('Rebuild failed'),
+        text:Array.isArray(errors) && errors.length ? errors.join('\n') : _('Could not rebuild one or more containers.'),
+        type:'error',
+        html:false
+      });
+      loadlist(false,true);
+    });
   });
 }

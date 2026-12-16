@@ -270,6 +270,7 @@ if (isset($_POST['updateContainer']) || isset($_GET['updateContainer'])){
     die(_('Confirmation required'));
   }
   $echo = empty($_POST['mute']);
+  $json = !$echo && ($_POST['format'] ?? '') === 'json';
   if ($echo) {
     readfile("$docroot/plugins/dynamix.docker.manager/log.htm");
     echo '<link type="text/css" rel="stylesheet" href="'.autov("/plugins/dynamix.docker.manager/sheets/AddContainer.css",true).'">';
@@ -285,17 +286,22 @@ if (isset($_POST['updateContainer']) || isset($_GET['updateContainer'])){
       continue;
     }
     $tmpl = $DockerTemplates->getUserTemplate($value);
-    if ($echo && !$tmpl) {
-      echo "<script>addLog('<p>"._('Configuration not found').". "._('Was this container created using this plugin')."?</p>');</script>";
-      @flush();
+    if (!$tmpl) {
+      if ($echo) {
+        echo "<script>addLog('<p>"._('Configuration not found').". "._('Was this container created using this plugin')."?</p>');</script>";
+        @flush();
+      } else {
+        $templateErrors[] = $value.': '._('Configuration not found');
+      }
       continue;
     }
     $xml = file_get_contents($tmpl);
     try {
       [$cmd, $Name, $Repository] = xmlToCommand($tmpl);
     } catch (DockerTemplateValueException $e) {
-      $message = htmlspecialchars(dockerTemplateValueMessage($e, $value), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+      $message = dockerTemplateValueMessage($e, $value);
       if ($echo) {
+        $message = htmlspecialchars($message, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         echo '<script>addLog('.json_encode('<p class="error">'.$message.'</p>', JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT).');</script>';
         @flush();
       } else {
@@ -360,6 +366,13 @@ if (isset($_POST['updateContainer']) || isset($_GET['updateContainer'])){
     // remove old orphan image since it's no longer used by this container
     if ($oldImageID && $oldImageID != $newImageID) removeImage($oldImageID, $echo);
   }
+  if ($json) {
+    foreach ($invalidContainers as $container) $templateErrors[] = _('Invalid container name').': '.$container;
+    if ($templateErrors) http_response_code(400);
+    header('Content-Type: application/json');
+    echo json_encode(['errors'=>$templateErrors], JSON_INVALID_UTF8_SUBSTITUTE);
+    goto END;
+  }
   if ($invalidContainers) {
     $invalid = [];
     foreach ($invalidContainers as $container) $invalid[] = addslashes(htmlspecialchars($container,ENT_QUOTES | ENT_SUBSTITUTE,'UTF-8'));
@@ -372,7 +385,7 @@ if (isset($_POST['updateContainer']) || isset($_GET['updateContainer'])){
   }
   if ($templateErrors) {
     http_response_code(400);
-    foreach ($templateErrors as $message) echo '<p class="error">'.$message.'</p>';
+    foreach ($templateErrors as $message) echo '<p class="error">'.htmlspecialchars($message, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'</p>';
   }
   if ($echo) {
     dockerUIBlockerScript(false);
@@ -1056,7 +1069,7 @@ if (isset($xml["Config"])) {
 </div>
 <?endif;?>
 
-<?if ($xmlType=='edit' && is_file($xmlTemplate) && dirname($xmlTemplate)==$dockerManPaths['templates-user']):?>
+<?if (($xmlType=='edit' || ($xmlType=='user' && $repairFields)) && is_file($xmlTemplate) && dirname($xmlTemplate)==$dockerManPaths['templates-user']):?>
 <input type="hidden" name="sourceTemplate" value="<?=htmlspecialchars(basename($xmlTemplate))?>">
 <?endif;?>
 <?if ($xmlType=='edit'):?>

@@ -88,7 +88,13 @@ class DockerClient {
 class DockerUpdate {}
 class DockerTemplates {
   function getUserTemplatePath($name) { global $docroot; return "$docroot/templates/my-$name.xml"; }
-  function getUserTemplate($name) { return $this->getUserTemplatePath($name); }
+  function getUserTemplate($name) {
+    $path = $this->getUserTemplatePath($name);
+    return is_file($path) ? $path : false;
+  }
+  function getTemplates($type) {
+    return $type === 'user' ? [['name'=>'my-value-test','path'=>$this->getUserTemplatePath('value-test')]] : [];
+  }
   function getIcon(...$args) { return 'unused-icon'; }
 }
 class DockerUtil {
@@ -116,6 +122,12 @@ STUB);
   check(str_contains($body, 'Nothing has been saved.'), 'Editor explains that the preview is not persisted');
   check(str_contains($body, 'Extra Parameters') && !str_contains($body, '<example>'), 'Editor identifies the field without showing unfiltered markup');
   check(file_get_contents($path) === $original, 'Opening affected editor must not write template');
+  [$body, $badRequest] = endpoint($create, [], ['xmlTemplate'=>"user:$path"]);
+  @$html->loadHTML($body);
+  $xpath = new DOMXPath($html);
+  $source = $xpath->query('//input[@name="sourceTemplate"]')->item(0);
+  check(!$badRequest && $source?->getAttribute('value') === 'my-value-test.xml', 'User template picker must carry the reviewed source');
+  check($xpath->query('//input[@name="existingContainer"]')->length === 0, 'Picker must retain Add Container semantics');
 
   // Applying or saving a newly submitted invalid value cannot replace the
   // template, create a host directory or touch a container.
@@ -142,8 +154,7 @@ STUB);
   // A corrected preview cannot be saved accidentally, but can be saved after
   // the explicit confirmation. Dry run exercises the real template write only.
   $corrected = templatePost('--health-cmd="true 2>&1"', '', 'one  two');
-  $corrected['sourceTemplate'] = 'my-value-test.xml';
-  $corrected['existingContainer'] = 'value-test';
+  $corrected['sourceTemplate'] = $source->getAttribute('value');
   $corrected['dryRun'] = 'true';
   [$body, $badRequest] = endpoint($create, $corrected);
   check($badRequest && str_contains($body, 'Extra Parameters'), 'Unconfirmed repair must be refused');
@@ -157,6 +168,11 @@ STUB);
   check($badRequest && str_contains($body, 'Extra Parameters'), 'Unreviewed affected destination must be refused');
   check(file_get_contents($path) === $original, 'Destination rejection must not write template');
   $corrected['confirmTemplateRepair'] = 'yes';
+  $unrelated = $corrected;
+  $unrelated['contName'] = 'other';
+  fixture('templates/my-other.xml', $original);
+  [$body, $badRequest] = endpoint($create, $unrelated);
+  check($badRequest && file_get_contents("$root/templates/my-other.xml") === $original, 'Picker confirmation cannot overwrite another affected template');
   [$body, $badRequest] = endpoint($create, $corrected);
   check(!$badRequest && str_contains($body, '<h2>COMMAND:</h2>'), 'Confirmed correction must save in dry run');
   $subnet = ['bridge' => true];
@@ -194,6 +210,14 @@ STUB);
   [$body, $badRequest] = endpoint($create, ['updateContainer'=>'yes','ct'=>['first','second'],'confirmed'=>'yes','mute'=>'yes']);
   check($badRequest && str_contains($body, 'first') && str_contains($body, 'Config #1 Value'), 'Batch update must identify first rejected container and field');
   check(str_contains($body, 'second') && str_contains($body, 'Extra Parameters'), 'Batch update must identify second rejected container and field');
+  [$body, $badRequest] = endpoint($create, [
+    'updateContainer'=>'yes','ct'=>['first','second','missing'],'confirmed'=>'yes','mute'=>'yes','format'=>'json'
+  ]);
+  $errors = json_decode($body, true, 512, JSON_THROW_ON_ERROR)['errors'];
+  check($badRequest && count($errors) === 3, 'JSON batch failure must return all three errors with HTTP 400');
+  check(str_contains($errors[0], 'first') && str_contains($errors[0], 'Config #1 Value'), 'JSON identifies the first affected field');
+  check(str_contains($errors[1], 'second') && str_contains($errors[1], 'Extra Parameters'), 'JSON identifies the second affected field');
+  check(str_contains($errors[2], 'missing'), 'JSON identifies a missing template');
   echo "Docker template endpoint regressions passed.\n";
 } finally {
   $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
