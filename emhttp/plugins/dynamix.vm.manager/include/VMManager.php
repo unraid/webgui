@@ -36,13 +36,13 @@ foreach ($vms as $vm) {
   $state = $lv->domain_state_translate($dom['state']);
   switch ($act) {
   case 'stop':
-    if ($state!='running') continue;
+    if ($state!='running') break;
     $result = $lv->domain_shutdown($domName) ? ['success'=>true, 'state'=>$lv->domain_get_state($domName)] : ['error'=>$lv->get_last_error()];
     $n = 20; // wait for VM to die
     while ($result['success'] && $lv->domain_get_state($domName)=='running') {sleep(1); if(!--$n) break;}
     break;
   case 'start':
-    if ($state=='running') continue;
+    if ($state=='running') break;
     $result = $lv->domain_start($domName) ? ['success'=>true, 'state'=>$lv->domain_get_state($domName)] : ['error'=>$lv->get_last_error()];
     break;
   }

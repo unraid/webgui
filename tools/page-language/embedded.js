@@ -158,8 +158,8 @@ async function javascriptFormatEdits(source, parsed, phpPath, { signal, tabSize 
     return validateScriptEdits(source, parsed, edits, phpPath, signal);
 }
 
-async function rectorEdits(source, parsed, phpPath, rectorPath, signal, only) {
-    const args = ['process', '--no-progress-bar', '--no-diffs', '--config', join(__dirname, 'rector.php')];
+async function rectorEdits(source, parsed, phpPath, rectorPath, signal, only, config = join(__dirname, 'rector.php')) {
+    const args = ['process', '--no-progress-bar', '--no-diffs', '--config', config];
     if (only) args.push('--only', only);
     return phpToolEdits(source, parsed, phpPath, rectorPath, args, { signal });
 }

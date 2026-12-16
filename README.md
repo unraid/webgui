@@ -33,7 +33,7 @@ The job summary shows how many files each check covered.
 | JavaScript syntax | Standalone `.js`, `.mjs`, and `.cjs` files. | JavaScript parse errors. |
 | ShellCheck | `.sh` and shell shebang scripts. Existing findings are matched against the target baseline, including across renames. | New ShellCheck errors. New warnings appear as annotations. |
 
-From the repository root, run the same checks with Python 3.9+, PHP 8.4 with
+From the repository root, run the same checks with Python 3.9+, PHP 8.5 with
 Tokenizer, Node.js 24, and ShellCheck on `PATH`.
 
 ```sh

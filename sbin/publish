@@ -21,7 +21,6 @@ function curl_socket($socket, $url, $postdata = NULL)
     }
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
     curl_exec($ch);
-    curl_close($ch);
 }
 function publish($endpoint, $message)
 {

@@ -74,7 +74,6 @@ curl_setopt($ch, CURLOPT_POSTFIELDS, [
 ]);
 $result = curl_exec($ch);
 $httpcode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-curl_close($ch);
 
 // save the cert
 $json = @json_decode($result,true);

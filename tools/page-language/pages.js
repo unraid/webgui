@@ -14,7 +14,7 @@ const help = `Usage: npm run pages -- [--format] [--language php|javascript|all]
 With no paths, scan all tracked .page and .page- files. Paths are relative to the repo root.
 By default, preview lint fixes and Rector refactors as a unified diff. Use --format to preview
 formatting instead. --rule selects a rule registered in rector.php and defaults to PHP only.
-Use --write to apply the displayed changes. Use --php, --rector or --php-formatter to select tools.`;
+Use --write to apply the displayed changes. Use --php, --rector, --rector-config or --php-formatter to select tools and configuration.`;
 
 async function readPage(repo, name) {
     const path = join(repo, name);
@@ -71,7 +71,7 @@ async function main(argv, repo = resolve(__dirname, '../..'), output = process.s
         options: {
             help: { type: 'boolean', short: 'h' }, format: { type: 'boolean' }, write: { type: 'boolean' },
             language: { type: 'string' }, rule: { type: 'string' }, php: { type: 'string', default: 'php' },
-            rector: { type: 'string' }, 'php-formatter': { type: 'string' },
+            rector: { type: 'string' }, 'rector-config': { type: 'string' }, 'php-formatter': { type: 'string' },
         },
     });
     if (values.help) {
@@ -81,7 +81,10 @@ async function main(argv, repo = resolve(__dirname, '../..'), output = process.s
 
     const language = values.language ?? (values.rule ? 'php' : 'all');
     if (!['php', 'javascript', 'all'].includes(language)) throw new Error('Expected --language php, javascript or all');
-    if (values.rule && (values.format || language === 'javascript')) throw new Error('--rule is for Rector fixes');
+    if ((values.rule || values['rector-config']) && (values.format || language === 'javascript')) {
+        throw new Error('--rule and --rector-config are for Rector fixes');
+    }
+    const config = values['rector-config'] && resolve(repo, values['rector-config']);
     const usePhp = language !== 'javascript';
     const useJs = language !== 'php';
     const phpTool = resolve(repo, values.format
@@ -114,7 +117,7 @@ async function main(argv, repo = resolve(__dirname, '../..'), output = process.s
                 const edits = [];
                 if (usePhp) edits.push(...await (values.format
                     ? phpFormatEdits(page.source, parsed, values.php, phpTool)
-                    : rectorEdits(page.source, parsed, values.php, phpTool, undefined, values.rule)));
+                    : rectorEdits(page.source, parsed, values.php, phpTool, undefined, values.rule, config)));
                 if (useJs) edits.push(...await (values.format
                     ? javascriptFormatEdits(page.source, parsed, values.php)
                     : javascriptEdits(page.source, parsed, values.php)));
@@ -132,14 +135,15 @@ async function main(argv, repo = resolve(__dirname, '../..'), output = process.s
     if (errors.length) throw new Error(errors.join('\n'));
 
     changes.sort((a, b) => a.name.localeCompare(b.name));
-    if (changes.length) {
-        await preview(changes, output);
-        if (values.write) {
-            for (const change of changes) await assertUnchanged(change);
-            for (const change of changes) await apply(change);
-        }
-    }
-    output.write(`${values.write ? 'Updated' : 'Would update'} ${changes.length} of ${names.length} page files.\n`);
+    if (changes.length && output) await preview(changes, output);
+    if (values.write) await applyChanges(changes);
+    output?.write(`${values.write ? 'Updated' : 'Would update'} ${changes.length} of ${names.length} page files.\n`);
+    return { scanned: names.length, changes };
+}
+
+async function applyChanges(changes) {
+    for (const change of changes) await assertUnchanged(change);
+    for (const change of changes) await apply(change);
 }
 
 if (require.main === module) {
@@ -149,4 +153,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { main };
+module.exports = { applyChanges, main, preview, readPage };

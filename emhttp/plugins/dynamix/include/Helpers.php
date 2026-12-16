@@ -386,7 +386,7 @@ function autov($file, $ret=false) {
 
 function transpose_user_path($path) {
   if (strpos($path,'/mnt/user/') === 0 && file_exists($path)) {
-    $realdisk = trim(shell_exec("getfattr --absolute-names --only-values -n system.LOCATION ".escapeshellarg($path)." 2>/dev/null"));
+    $realdisk = trim(shell_exec("getfattr --absolute-names --only-values -n system.LOCATION ".escapeshellarg($path)." 2>/dev/null") ?? '');
     if (!empty($realdisk))
       $path = str_replace('/mnt/user/', "/mnt/$realdisk/", $path);
   }
@@ -425,7 +425,7 @@ function my_mkdir($dirname, $permissions=0777, $recursive=false, $own="nobody", 
   write_logging("Parent $parent\n");
   if (strpos($dirname,'/mnt/user/') === 0) {
     write_logging("Getting real disks\n");
-    $realdisk = trim(shell_exec("getfattr --absolute-names --only-values -n system.LOCATION ".escapeshellarg($parent)." 2>/dev/null"));
+    $realdisk = trim(shell_exec("getfattr --absolute-names --only-values -n system.LOCATION ".escapeshellarg($parent)." 2>/dev/null") ?? '');
     if (!empty($realdisk)) {
       $dirname = str_replace('/mnt/user/', "/mnt/$realdisk/", $dirname);
       $parent = str_replace('/mnt/user/', "/mnt/$realdisk/", $parent);
@@ -476,7 +476,7 @@ function my_rmdir($dirname) {
     return($return);
   }
   if (strpos($dirname,'/mnt/user/') === 0) {
-    $realdisk = trim(shell_exec("getfattr --absolute-names --only-values -n system.LOCATION ".escapeshellarg($dirname)." 2>/dev/null"));
+    $realdisk = trim(shell_exec("getfattr --absolute-names --only-values -n system.LOCATION ".escapeshellarg($dirname)." 2>/dev/null") ?? '');
     if (!empty($realdisk)) {
       $dirname = str_replace('/mnt/user/', "/mnt/$realdisk/", "$dirname");
     }
@@ -532,7 +532,7 @@ function my_rmdir($dirname) {
 
 function get_realvolume($path) {
   if (strpos($path,"/mnt/user/",0) === 0)
-    $reallocation = trim(shell_exec("getfattr --absolute-names --only-values -n system.LOCATION ".escapeshellarg($path)." 2>/dev/null"));
+    $reallocation = trim(shell_exec("getfattr --absolute-names --only-values -n system.LOCATION ".escapeshellarg($path)." 2>/dev/null") ?? '');
   else {
     $realexplode = explode("/",str_replace("/mnt/","",$path));
     $reallocation = $realexplode[0];

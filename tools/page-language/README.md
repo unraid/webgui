@@ -95,3 +95,31 @@ export UNRAID_PAGE_TEST_FORMATTER="$PWD/tools/page-language/.local-formatter/ven
 npm test --prefix tools/page-language
 npm run test:corpus --prefix tools/page-language
 ```
+
+## Preview the PHP 8.4 to 8.5 upgrade
+
+Run the checked-in [PHP 8.5 Rector profile](rector-php85.php) from the
+repository root. It runs Rector’s upgrade rules up to PHP 8.5, including
+fixes for earlier deprecations. It scans tracked `.php` files, PHP shebang
+scripts, and `.page` templates.
+
+```sh
+npm run php:upgrade --prefix tools/page-language
+```
+
+The default run prints a unified diff. It prepares and validates edits
+in temporary files so you can review the proposed changes before writing
+them. After review, pass `--write` to apply the accepted changes.
+
+For automation, pass `--json --check`. The command uses exit code 0 when
+there are no changes, 1 when Rector proposes edits, and 2 for tool or
+validation errors. Use npm's silent flag to get JSON on standard output.
+
+```sh
+npm --silent run php:upgrade --prefix tools/page-language -- --json --check
+```
+
+Use the Rector 2.9.6 installation above, or pass `--rector` to point to
+another installation of that version. The cumulative profile also suggests
+optional modernization, so review the diff before using `--write`. PHP 8.5
+language features in the diff require a PHP 8.5 runtime.

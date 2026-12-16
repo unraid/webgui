@@ -20,7 +20,6 @@ function curl_socket($socket, $url, $message='') {
   curl_setopt_array($com, [CURLOPT_UNIX_SOCKET_PATH => $socket, CURLOPT_RETURNTRANSFER => 1]);
   if ($message) curl_setopt_array($com, [CURLOPT_POSTFIELDS => $message, CURLOPT_POST => 1]);
   $reply = curl_exec($com);
-  curl_close($com);
   if ($reply===false) my_logger("curl to $url failed", 'curl_socket');
   return $reply;
 }
@@ -39,7 +38,6 @@ function publish($endpoint, $message, $len=1, $abort=false, $abortTime=30) {
 
   // Check for the unlikely case of a buffer length change
   if ( (($lens[$endpoint] ?? 1) !== $len) && isset($com[$endpoint]) ) {
-    curl_close($com[$endpoint]);
     unset($com[$endpoint],$abortStart[$endpoint]);
   }
   if ( !isset($com[$endpoint]) ) {
@@ -58,7 +56,6 @@ function publish($endpoint, $message, $len=1, $abort=false, $abortTime=30) {
   $err   = curl_error($com[$endpoint]);
   if ($err) {
     my_logger("curl error: $err endpoint: $endpoint");
-    curl_close($com[$endpoint]);
     unset($com[$endpoint]);
 
     preg_match_all("/[0-9]+/",$err,$matches);
@@ -110,7 +107,7 @@ function publish_noDupe($endpoint, $message, $noListenerAbort=false, $abortTime=
       $msg_old[$endpoint] = null;
     }
   }
-  
+
   if ( ($message !== ($msg_old[$endpoint]??null)) || !$listener[$endpoint]) {
     $msg_old[$endpoint] = $message;
     $msg_time[$endpoint] = time();

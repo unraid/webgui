@@ -55,7 +55,8 @@
   "scripts": {
     "test": "node --test *.test.js",
     "test:corpus": "node --test corpus.cjs",
-    "pages": "node pages.js"
+    "pages": "node pages.js",
+    "php:upgrade": "node php-upgrade.js"
   },
   "dependencies": {
     "eslint": "10.17.0",

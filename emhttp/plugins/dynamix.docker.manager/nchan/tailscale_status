@@ -33,7 +33,6 @@ function ts_fetch_json(string $url, int $timeout = 5) {
     CURLOPT_FAILONERROR    => true,
   ]);
   $out = curl_exec($ch);
-  curl_close($ch);
   if (!$out) return null;
   $data = json_decode($out, true);
   return is_array($data) ? $data : null;

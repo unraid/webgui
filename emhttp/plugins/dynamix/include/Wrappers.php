@@ -52,7 +52,7 @@ function parse_plugin_cfg($plugin, $sections=false, $scanner=INI_SCANNER_NORMAL)
   global $docroot;
   $ram = "$docroot/plugins/$plugin/default.cfg";
   $rom = "/boot/config/plugins/$plugin/$plugin.cfg";
-  
+
   $cfg_ram = [];
   if (file_exists($ram)) {
     $cfg_ram = my_parse_ini_file($ram, $sections, $scanner);
@@ -267,7 +267,6 @@ function http_get_contents(string $url, array $opts=[], ?array &$getinfo=NULL) {
     }
     my_logger($msg, "http_get_contents");
   }
-  curl_close($ch);
   return $out;
 }
 

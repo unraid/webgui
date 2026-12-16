@@ -79,9 +79,6 @@ function proxy_online($proxyUrl) {
 			/* Proxy is not available. */
 			$rc	= false;
 		}
-
-		/* Close cURL session. */
-		curl_close($ch);
 	}
 
 	return ($rc);

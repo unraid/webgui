@@ -672,7 +672,7 @@ case 'vm-removal':
 
 
 	if (strpos($dirname,'/mnt/user/')===0) {
-		$realdisk = trim(shell_exec("getfattr --absolute-names --only-values -n system.LOCATION ".escapeshellarg($dirname)." 2>/dev/null"));
+		$realdisk = trim(shell_exec("getfattr --absolute-names --only-values -n system.LOCATION ".escapeshellarg($dirname)." 2>/dev/null") ?? '');
 		if (!empty($realdisk)) {
 			$dirname = str_replace('/mnt/user/', "/mnt/$realdisk/", $dirname);
 		}
