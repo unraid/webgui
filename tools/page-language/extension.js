@@ -14,7 +14,11 @@ async function activate(context) {
             { language: 'php', pattern: '**/*.page' },
             { language: 'php', pattern: '**/*.page-' },
         ],
-        initializationOptions: { phpPath: workspace.getConfiguration('unraidPage').get('phpPath') },
+        initializationOptions: {
+            phpPath: workspace.getConfiguration('unraidPage').get('phpPath'),
+            rectorPath: workspace.getConfiguration('unraidPage').get('rectorPath'),
+            phpFormatterPath: workspace.getConfiguration('unraidPage').get('phpFormatterPath'),
+        },
     });
     await client.start();
 }

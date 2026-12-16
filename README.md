@@ -44,25 +44,3 @@ Use your PR's target branch for `--base`. The command checks tracked changes
 against the merge base and includes staged and unstaged edits. Stage a new file
 to include it. Run the preview plugin on an Unraid server for runtime coverage,
 including JavaScript generated inside PHP templates.
-
-### Page language server
-
-The page language server shows diagnostics as you edit `.page` and `.page-`
-files. It also provides directive completions and a document outline. CI uses
-the same parser. It follows `PageBuilder`'s `---` separator and accepts
-header-only pages. PHP in a page body is compiled for linting without running
-the template.
-
-With PHP 8.4 and npm on `PATH`, run these commands from the repository root to
-open the extension in a VS Code development window.
-
-```sh
-npm ci --prefix tools/page-language --ignore-scripts
-code --extensionDevelopmentPath="$PWD/tools/page-language" "$PWD"
-```
-
-If VS Code cannot find PHP, set the user setting `unraidPage.phpPath` to the PHP
-CLI executable and reload the window. The language server also supports other
-editors over standard input and output. Associate both page extensions with
-`node tools/page-language/server.js --stdio` using the repository's absolute
-path to `server.js`.
