@@ -6,7 +6,12 @@
 
 case "$1" in
 'start')
-  exec /usr/sbin/zpool scrub $2 2>/dev/null
+  # a schedule outlives its pool (pool removed or renamed): say so in the syslog,
+  # the cron line sends all output to /dev/null
+  out=$(/usr/sbin/zpool scrub $2 2>&1) || {
+    logger -t zfs_scrub "scrub of $2 not started: $out"
+    exit 1
+  }
 ;;
 'clear')
   exec /usr/sbin/zpool clear $2 2>/dev/null
