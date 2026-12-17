@@ -267,7 +267,7 @@ function tail($file, $rows=1) {
 /* Get the last parity check from the parity history. */
 function last_parity_log() {
   $log = '/boot/config/parity-checks.log';
-  if (file_exists($log)) {
+  if (@filesize($log)) {
     [$date, $duration, $speed, $status, $error, $action, $size] = my_explode('|', tail($log), 7);
   } else {
     [$date, $duration, $speed, $status, $error, $action, $size] = array_fill(0, 7, 0);
