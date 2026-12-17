@@ -1,6 +1,6 @@
 /* Copyright 2026, Lime Technology. Licensed under GPL-2.0. */
 const assert = require('node:assert/strict');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { cpSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { createServer } = require('node:http');
@@ -20,6 +20,21 @@ const navigation = readFileSync(path.join(emhttp, 'webGui/include/DefaultPageLay
 const done = navigation.match(/function done\([\s\S]*?\n}\n/)[0];
 const fixtureToken = 'fixture-csrf-token';
 const pullStarted = '<script>addLog("Pull started");</script>';
+const phpArgs = ['-d', 'short_open_tag=1', '-d', 'disable_functions=_', '-r',
+  '$_POST = json_decode(stream_get_contents(STDIN), true); $_SERVER["DOCUMENT_ROOT"] = getcwd(); $_SERVER["REQUEST_METHOD"] = "POST"; require $argv[1];', handler];
+
+function submitTemplate(root, data) {
+  return new Promise((resolve, reject) => {
+    const process = spawn('php', phpArgs, {cwd:root});
+    let output = '';
+    let errors = '';
+    process.stdout.on('data', chunk => { output += chunk; });
+    process.stderr.on('data', chunk => { errors += chunk; });
+    process.on('error', reject);
+    process.on('close', status => status === 0 ? resolve(output) : reject(new Error(errors)));
+    process.stdin.end(JSON.stringify(data));
+  });
+}
 
 async function run() {
   const root = mkdtempSync(path.join(tmpdir(), 'docker-install-progress-'));
@@ -46,7 +61,10 @@ async function run() {
       function parse_plugin_cfg(...$args) { return []; }
       function autov($url, $return) { return $url; }
       function postToXML($post, $save) { return '<Container><Icon>fixture</Icon></Container>'; }
-      function xmlToCommand($xml, $paths) { return ['/docker create', 'test-container', 'example/image']; }
+      function xmlToCommand($xml, $paths) {
+        if (isset($_POST['fixturePause'])) usleep(250000);
+        return ['/docker create', 'test-container', 'example/image'];
+      }
       function pullImage($name, $repository) {
         echo '${pullStarted}';
         return !isset($_POST['fixtureFailure']);
@@ -80,8 +98,7 @@ async function run() {
           if (pathname === handlerPath || data.templateRevisionPath) {
             assert.equal(install, undefined, 'only one install request should be sent');
             // Keep PHP's extension configuration so the edit handler can read its template with SimpleXML.
-            const html = execFileSync(process.env.PHP || 'php', ['-d', 'short_open_tag=1', '-d', 'disable_functions=_', '-r',
-              '$_POST = json_decode(stream_get_contents(STDIN), true); $_SERVER["DOCUMENT_ROOT"] = getcwd(); $_SERVER["REQUEST_METHOD"] = "POST"; require $argv[1];', handler],
+            const html = execFileSync(process.env.PHP || 'php', phpArgs,
             { cwd: root, input: JSON.stringify(data), encoding: 'utf8' });
             const index = html.indexOf(pullStarted);
             if (index === -1 && data.templateRevisionPath) {
@@ -206,7 +223,16 @@ async function run() {
       await expect(page.getByRole('button', { name: 'Apply' })).toBeVisible();
       await expect(page.locator('[name=templateRevisionHash]')).toHaveValue(createHash('sha256').update(newTemplate).digest('hex'));
     }
-    console.log('Docker progress browser regression passed for installs, edits, pull failure, authoring preview, and stale forms.');
+    writeFileSync(templatePath, oldTemplate);
+    const sameRevision = {
+      contName:'test-container', contIcon:'first', dryRun:'true', fixturePause:true,
+      templateRevisionPath:templateName,
+      templateRevisionHash:createHash('sha256').update(oldTemplate).digest('hex')
+    };
+    const concurrent = await Promise.all([submitTemplate(root, sameRevision), submitTemplate(root, sameRevision)]);
+    assert.equal(concurrent.filter(body => body.includes('The saved template changed after you opened it.')).length, 1);
+    assert.equal(concurrent.filter(body => body.includes('<h2>COMMAND:</h2>')).length, 1);
+    console.log('Docker progress browser regression passed for installs, edits, pull failure, authoring preview, stale forms, and concurrent saves.');
   } finally {
     await browser?.close();
     server?.closeAllConnections();

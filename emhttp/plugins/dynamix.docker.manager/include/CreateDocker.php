@@ -144,6 +144,13 @@ if (isset($_POST['contName'])) {
   $postXML = postToXML($_POST, true);
   $dry_run = isset($_POST['dryRun']) && $_POST['dryRun']=='true';
   if (!$dry_run && !headers_sent()) header('X-Accel-Buffering: no');
+  // Serialize editor saves so checking and replacing a revision is one operation.
+  $templateSaveLock = @fopen("$docroot/state/docker-template-save.lock", 'c');
+  if (!$templateSaveLock || !flock($templateSaveLock, LOCK_EX)) {
+    http_response_code(503);
+    echo '<p class="error">'._('Could not lock Docker templates for saving. Reopen the editor and try again.').'</p>';
+    goto END;
+  }
   $revisionPath = $_POST['templateRevisionPath'] ?? null;
   $revisionHash = $_POST['templateRevisionHash'] ?? null;
   if ($revisionHash !== null || $revisionPath !== null || ($_POST['confirmTemplateRepair'] ?? '') === 'yes') {
@@ -188,6 +195,7 @@ if (isset($_POST['contName'])) {
     }
     file_put_contents($filename, $postXML);
   }
+  fclose($templateSaveLock);
   // Run dry
   if ($dry_run) {
     echo "<h2>XML</h2>";
