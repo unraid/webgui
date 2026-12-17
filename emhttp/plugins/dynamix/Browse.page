@@ -1353,7 +1353,7 @@ function stopUpload(file,error,errorType,uploadId,filePath) {
     else if (errorType === 'network') message += "<br><br>_(Network error occurred. Please check your connection and try again.)_";
     else if (errorType === 'read') message += "<br><br>_(Failed to read file. The file may have been removed or is inaccessible.)_";
     else if (errorType === 'restart') message = "_(This upload must be restarted. Please select the file again.)_";
-    else if (errorType === 'target') message = "_(The filename or destination is not supported. The file was not uploaded.)_";
+    else if (errorType === 'target') message = "_(The file was not uploaded because its filename or destination is not supported.)_" + '<br><br>' + escapeHtml(file) + "<br><br>_(The remaining files in this batch were not uploaded.)_";
     else if (errorType && errorType.indexOf('http') === 0) message += "<br><br>_(HTTP error: )_" + errorType.substring(5);
     setTimeout(function(){swal({title:"_(Upload Error)_",text:message,html:true,confirmButtonText:"_(Ok)_"});},200);
   }
