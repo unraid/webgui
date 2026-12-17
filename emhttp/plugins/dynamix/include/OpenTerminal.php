@@ -167,11 +167,9 @@ case 'docker':
   if (!terminal_identifier($name) || ($more!=='.log' && !terminal_shell($more))) terminal_abort();
   if ($more=='.log') {
     // read docker container log
+    // the window stays open when the container stops and follows it again when it restarts
     $sock = "/var/tmp/webgui-terminal-$name.log.sock";
-    if (empty(exec("docker ps --filter=name=".escapeshellarg($name)." --format={{.Names}}")))
-      $docker = escapeshellarg(wait($name,"docker logs -n $rows ".escapeshellarg($name))); // container stopped
-    else
-      $docker = "$run docker logs -f -n $rows ".escapeshellarg($name); // container started
+    $docker = implode(' ',array_map('escapeshellarg',["$docroot/webGui/scripts/docker_log",$name,$rows,_('Container stopped with exit code %s, waiting for it to start again'),_('Container started again'),_('Press ANY KEY to close this window')]));
     exec("ttyd-exec -s9 -om1 -i ".escapeshellarg($sock)." $docker");
   } else {
     // docker console command
