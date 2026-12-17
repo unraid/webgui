@@ -29,6 +29,7 @@ require_once "$docroot/webGui/include/Helpers.php";
 require_once "$docroot/webGui/include/Wrappers.php";
 require_once "$docroot/webGui/include/publish.php";
 require_once "$docroot/webGui/include/DiagnosticsAnonymizer.php";
+require_once "$docroot/webGui/include/DiagnosticsDetails.php";
 
 if (is_file('/boot/syslinux/syslinux.cfg')) {
   $bootenv = '/boot/syslinux';
@@ -595,6 +596,8 @@ $lsof = $all
 run($lsof."|todos >".escapeshellarg("/$diag/system/lsof.txt"));
 run("lsmod|sort 2>/dev/null|todos >".escapeshellarg("/$diag/system/lsmod.txt"));
 run("df -h 2>/dev/null|todos >".escapeshellarg("/$diag/system/df.txt"));
+// df blocks when a mount does not answer; run() then kills it after 30 s and the file stays empty
+if (!filesize("/$diag/system/df.txt")) file_put_contents("/$diag/system/df.txt","df did not finish within 30 seconds\r\n");
 run("ip -br a|awk '/^(eth|bond)[0-9]+ /{print \$1}'|sort",$ports);
 run("dmidecode -qt2|awk -F: '/^\tManufacturer:/{m=\$2};/^\tProduct Name:/{p=\$2} END{print m\" -\"p}' 2>/dev/null|todos >".escapeshellarg("/$diag/system/motherboard.txt"));
 run("dmidecode -qt0 2>/dev/null|todos >>".escapeshellarg("/$diag/system/motherboard.txt"));
@@ -866,6 +869,13 @@ foreach ($all_xml as $xml) {
   run("sed -ri 's/(passwd=).+/\\1.../' ".escapeshellarg("$xml"));
   anonymize_vm_names_in_file($xml);
 }
+
+// health details: counts, modes, package names and plugin folder names (see DiagnosticsDetails.php)
+$health = diagnostics_details_health('run', '', is_file('/var/run/dockerd.pid'));
+file_put_contents("/$diag/system/health.txt", implode("\r\n", $health)."\r\n");
+// masked like the other system files when -a is not given
+anonymize_domain_file("/$diag/system/health.txt");
+maskIP("/$diag/system/health.txt");
 
 // copy syslog information (anonymize if applicable)
 foreach (glob("/var/log/syslog*") as $file) {
