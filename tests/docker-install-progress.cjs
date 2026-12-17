@@ -25,14 +25,14 @@ const phpArgs = ['-d', 'short_open_tag=1', '-d', 'disable_functions=_', '-r',
 
 function submitTemplate(root, data) {
   return new Promise((resolve, reject) => {
-    const process = spawn('php', phpArgs, {cwd:root});
+    const child = spawn(process.env.PHP || 'php', phpArgs, {cwd:root});
     let output = '';
     let errors = '';
-    process.stdout.on('data', chunk => { output += chunk; });
-    process.stderr.on('data', chunk => { errors += chunk; });
-    process.on('error', reject);
-    process.on('close', status => status === 0 ? resolve(output) : reject(new Error(errors)));
-    process.stdin.end(JSON.stringify(data));
+    child.stdout.on('data', chunk => { output += chunk; });
+    child.stderr.on('data', chunk => { errors += chunk; });
+    child.on('error', reject);
+    child.on('close', status => status === 0 ? resolve(output) : reject(new Error(errors)));
+    child.stdin.end(JSON.stringify(data));
   });
 }
 
