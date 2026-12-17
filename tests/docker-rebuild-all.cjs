@@ -34,6 +34,7 @@ function runRebuild(outcome, confirmed = true) {
       assert.equal(options.closeOnConfirm,false);
       callback(confirmed);
     } else {
+      assert.equal(calls.closes, 1, 'close the loading confirmation before opening an error');
       calls.alerts.push(options);
     }
   }
@@ -51,7 +52,7 @@ assert.equal(rejected.calls.requests[0].data.format, 'json');
 assert.equal(rejected.calls.requests[0].data.ct.join(','), 'demo');
 assert.deepEqual(rejected.state, {buttonDisabled:false, spinnerVisible:false});
 assert.deepEqual(rejected.calls.refresh, [[false,true]]);
-assert.equal(rejected.calls.closes, 0);
+assert.equal(rejected.calls.closes, 1);
 assert.equal(rejected.calls.alerts[0].html, false);
 assert.equal(rejected.calls.alerts[0].text, 'demo: Extra Parameters\nother: Config #1 Value');
 

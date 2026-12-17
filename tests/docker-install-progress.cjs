@@ -41,7 +41,12 @@ async function run() {
       function parse_plugin_cfg(...$args) { return []; }
       function autov($url, $return) { return $url; }
       function postToXML($post, $save) { return '<Container><Icon>fixture</Icon></Container>'; }
-      function validatePostedTemplateValues($xml, $post) { return ['Name' => $post['contName']]; }
+      class DockerTemplateValueException extends RuntimeException {}
+      function dockerTemplateValueMessage($error) { return $error->getMessage(); }
+      function validatePostedTemplateValues($xml, $post) {
+        if (isset($post['fixtureValidation'])) throw new DockerTemplateValueException('Review Extra Parameters');
+        return ['Name' => $post['contName']];
+      }
       function xmlToVar($xml) { return ['Name' => 'test-container']; }
       function xmlToCommand($xml, $paths) { return ['/docker create', 'test-container', 'example/image']; }
       function pullImage($name, $repository) {
@@ -81,6 +86,10 @@ async function run() {
               '$_POST = json_decode(stream_get_contents(STDIN), true); $_SERVER["DOCUMENT_ROOT"] = getcwd(); $_SERVER["REQUEST_METHOD"] = "POST"; require $argv[1];', handler],
             { cwd: root, input: JSON.stringify(data), encoding: 'utf8' });
             const index = html.indexOf(pullStarted);
+            if (index === -1 && data.fixtureValidation) {
+              response.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' }).end(html);
+              return;
+            }
             assert.ok(index >= 0, 'the real handler should render the start of the pull');
             const end = index + pullStarted.length;
             install = { data, finish: () => response.end(html.slice(end)) };
@@ -173,6 +182,24 @@ async function run() {
       await progress.getByRole('button', { name: 'Done' }).click();
       await expect(page).toHaveURL(origin + scenario.finishAt);
     }
+
+    install = undefined;
+    await page.goto(origin + '/Docker/AddContainer');
+    await page.locator('form').evaluate(form => {
+      const validation = document.createElement('input');
+      validation.type = 'hidden';
+      validation.name = 'fixtureValidation';
+      validation.value = '1';
+      form.append(validation);
+    });
+    await page.locator('[name=contIcon]').fill('unsaved value');
+    await page.getByRole('button', { name: 'Apply' }).click();
+    const rejected = page.frameLocator('#dockerInstallProgress');
+    await expect(rejected.getByText('Review Extra Parameters')).toBeVisible();
+    await rejected.getByRole('button', { name: 'Return to editor' }).click();
+    await expect(page.locator('#canvas')).toBeVisible();
+    await expect(page.locator('[name=contIcon]')).toHaveValue('unsaved value');
+    await expect(page.locator('#dockerInstallProgress')).toBeHidden();
 
     await page.goto(origin + '/Docker/AddContainer');
     await page.getByRole('button', { name: 'Save' }).click();

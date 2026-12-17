@@ -150,27 +150,51 @@ if (isset($_POST['contName'])) {
     $parsed = validatePostedTemplateValues($postXML, $_POST);
     $Name = $parsed['Name'];
     $repairingSource = false;
+    $sameSourceName = false;
     if ($sourceUserTemplate) {
       $sourceFields = [];
       $source = xmlToVar($sourceTemplate, $sourceFields);
       if ($sourceFields && ($_POST['confirmTemplateRepair'] ?? '') !== 'yes') {
         throw new DockerTemplateValueException($sourceFields);
       }
-      $repairingSource = $sourceFields && $source['Name'] === $Name;
+      $repairingSource = (bool)$sourceFields;
+      $sameSourceName = $source['Name'] === $Name;
     }
     $filename = null;
     if ($Name && is_dir($userTmplDir)) {
-      $filename = $sourceUserTemplate && ($existing === $Name || $repairingSource)
+      $filename = $sourceUserTemplate && ($existing === $Name || $sameSourceName)
         ? $sourceTemplate : $DockerTemplates->getUserTemplatePath($Name);
     }
     if ($filename && is_file($filename) && realpath($filename) !== $sourceTemplate) {
       xmlToVar($filename);
+      if ($repairingSource) {
+        throw new DockerTemplateSelectionException(_('That container already has a saved template. Open that template to review it or choose an unused name.'));
+      }
     }
     [$cmd, $Name, $Repository] = xmlToCommand($postXML, $create_paths);
-  } catch (DockerTemplateValueException $e) {
+  } catch (DockerTemplateValueException|DockerTemplateSelectionException $e) {
     http_response_code(400);
-    echo '<p class="error">'.htmlspecialchars(dockerTemplateValueMessage($e), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'</p>';
+    $message = $e instanceof DockerTemplateValueException ? dockerTemplateValueMessage($e) : $e->getMessage();
+    echo '<p class="error">'.htmlspecialchars($message, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'</p>';
     echo '<p>'._('No changes were made. Return to the editor and review the listed fields.').'</p>';
+    echo '<button type="button" onclick="returnToDockerEditor()">'._('Return to editor').'</button>';
+    echo <<<'HTML'
+<script>
+function returnToDockerEditor() {
+  const progress = window.frameElement;
+  if (progress?.id !== 'dockerInstallProgress') {
+    history.back();
+    return;
+  }
+  const canvas = window.parent.document.getElementById('canvas');
+  const form = canvas.querySelector('form');
+  form.removeAttribute('action');
+  form.removeAttribute('target');
+  canvas.style.display = '';
+  progress.hidden = true;
+}
+</script>
+HTML;
     goto END;
   }
   readfile("$docroot/plugins/dynamix.docker.manager/log.htm");
@@ -1115,7 +1139,7 @@ if (isset($xml["Config"])) {
 </div>
 <?endif;?>
 
-<?if ($reviewedTemplate && ($xmlType=='edit' || ($xmlType=='user' && $repairFields))):?>
+<?if ($reviewedTemplate):?>
 <input type="hidden" name="sourceTemplate" value="<?=htmlspecialchars(substr($reviewedTemplate, strlen($savedTemplateRoot) + 1))?>">
 <?endif;?>
 <?if ($xmlType=='edit'):?>

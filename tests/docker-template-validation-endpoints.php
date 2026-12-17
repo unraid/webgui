@@ -198,6 +198,11 @@ STUB);
   fixture('templates/my-other.xml', $original);
   [$body, $badRequest] = endpoint($create, $unrelated);
   check($badRequest && file_get_contents("$root/templates/my-other.xml") === $original, 'Picker confirmation cannot overwrite another affected template');
+  $otherXml = postToXML(templatePost('', '', 'other template'));
+  fixture('templates/my-other.xml', $otherXml);
+  [$body, $badRequest] = endpoint($create, $unrelated);
+  check($badRequest && str_contains($body, 'already has a saved template'), 'A repair cannot overwrite a different valid destination');
+  check(file_get_contents("$root/templates/my-other.xml") === $otherXml, 'Renaming a repair must leave an existing destination unchanged');
   [$body, $badRequest] = endpoint($create, $corrected);
   check(!$badRequest && str_contains($body, '<h2>COMMAND:</h2>'), 'Confirmed correction must save in dry run');
   $subnet = ['bridge' => true];
@@ -221,6 +226,13 @@ STUB);
   [$body, $badRequest] = endpoint($create, $nested);
   check(!$badRequest && xmlToVar($nestedPath)['ExtraParams'] === $nested['contExtraParams'], 'Confirmed repair updates the reviewed template in place');
   check(!is_file("$root/templates/my-nested-value.xml"), 'Nested repair must not create a duplicate template');
+  [$body, $badRequest] = endpoint($create, [], ['xmlTemplate'=>"user:$nestedPath"]);
+  check(!$badRequest && str_contains($body, 'value="group/custom.xml"'), 'Clean nested template still identifies its saved source');
+  unset($nested['confirmTemplateRepair']);
+  $nested['confValue'] = ['second apply'];
+  [$body, $badRequest] = endpoint($create, $nested);
+  check(!$badRequest && xmlToVar($nestedPath)['Config'][0]['Value'] === 'second apply', 'Clean nested save preserves its location');
+  check(!is_file("$root/templates/my-nested-value.xml"), 'Clean nested save must not create a duplicate');
 
   foreach (['A&B.xml', 'A+B.xml', 'spaces [é].xml', "Owner's.xml", 'A%2BB.xml'] as $name) {
     fixture("templates/group/$name", postToXML(templatePost($bad)));
@@ -301,6 +313,7 @@ STUB);
   $selected = postToXML(array_replace($first, ['contName'=>'duplicate', 'confValue'=>['selected copy']]));
   fixture('templates/group/a-duplicate.xml', $older);
   fixture('templates/group/z-duplicate.xml', $selected);
+  fixture('templates/group/zz-truncated.xml', '<Container><Name>unfinished');
   [$body, $badRequest] = endpoint($create, [
     'updateContainer'=>'yes','ct'=>['duplicate','second'],'confirmed'=>'yes','mute'=>'yes','format'=>'json'
   ], socketUnavailable:true);

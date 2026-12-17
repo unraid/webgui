@@ -290,8 +290,8 @@ class DockerTemplates {
 		$match = false;
 		foreach ($this->getTemplates('user') as $file) {
 			$doc = new DOMDocument('1.0', 'utf-8');
-			$contents = file_get_contents($file['path']);
-			if ($contents === false || $contents === '' || !$doc->loadXML($contents)) continue;
+			$contents = @file_get_contents($file['path']);
+			if ($contents === false || $contents === '' || !@$doc->loadXML($contents)) continue;
 			$Name = $doc->getElementsByTagName('Name')->item(0)->nodeValue??'';
 			if ($Name !== (string)$Container) continue;
 			if (!$requireUnique) return $file['path'];

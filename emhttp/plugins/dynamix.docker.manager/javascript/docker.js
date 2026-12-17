@@ -205,6 +205,7 @@ function rebuildAll() {
     }).fail(function(xhr){
       failed = true;
       var errors = xhr.responseJSON && xhr.responseJSON.errors;
+      swal.close();
       swal({
         title:_('Rebuild failed'),
         text:Array.isArray(errors) && errors.length ? errors.join('\n') : _('Could not rebuild one or more containers.'),
