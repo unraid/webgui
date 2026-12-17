@@ -353,6 +353,7 @@ netrestore_connect(){
       return 0
     fi
     log "failed to rebuild container $CONTAINER: $OUT"
+    FAILED_NETWORK_RECOVERY[$CONTAINER]=1
     return 1
   fi
 
@@ -377,6 +378,7 @@ netrestore_connect(){
     log "reconnecting $CONTAINER to network $NETWORK to restore MAC $MY_MAC"
     if ! OUT=$(docker network disconnect -f "$NETWORK" "$CONTAINER" 2>&1); then
       log "failed to disconnect $CONTAINER from network $NETWORK: $OUT"
+      FAILED_NETWORK_RECOVERY[$CONTAINER]=1
       return 1
     fi
   fi
@@ -392,6 +394,7 @@ netrestore_connect(){
     BODY=${OUT%$'\n'$CODE}
     if [[ $CODE != 2* ]]; then
       log "failed to connect $CONTAINER to network $NETWORK: $BODY"
+      FAILED_NETWORK_RECOVERY[$CONTAINER]=1
       return 1
     fi
     return 0
@@ -400,6 +403,7 @@ netrestore_connect(){
   log "connecting $CONTAINER to network $NETWORK"
   if ! OUT=$(docker network connect $MY_IP $NETWORK $CONTAINER 2>&1); then
     log "failed to connect $CONTAINER to network $NETWORK: $OUT"
+    FAILED_NETWORK_RECOVERY[$CONTAINER]=1
     return 1
   fi
 }
@@ -424,6 +428,7 @@ container_add_route(){
 
 docker_network_start(){
   local NETWORK_STATUS=0
+  declare -gA FAILED_NETWORK_RECOVERY=()
   log "Starting network..."
   # ensure br_netfilter modules is loaded, re: https://github.com/moby/moby/issues/48948
   modprobe br_netfilter
@@ -723,11 +728,12 @@ docker_network_start(){
 #  fi
   for CONTAINER in "${!REBUILD_CONTAINERS[@]}"; do
     log "failed to rebuild container $CONTAINER: network ${PRIMARY_NETWORK[$CONTAINER]} is unavailable"
+    FAILED_NETWORK_RECOVERY[$CONTAINER]=1
     NETWORK_STATUS=1
   done
   if [[ $NETWORK_STATUS != 0 ]]; then
     log "Network recovery incomplete."
-    return "$NETWORK_STATUS"
+    return 2
   fi
   log "Network started."
   return 0
@@ -779,6 +785,11 @@ docker_container_start(){
     while read -r CONTAINER; do
       CONTAINER=($CONTAINER)
       WAIT=${CONTAINER[1]}
+      [[ -n ${CONTAINER[0]} ]] || continue
+      if [[ -n ${FAILED_NETWORK_RECOVERY[${CONTAINER[0]}]} ]]; then
+        log "$CONTAINER: network recovery failed; skipping autostart"
+        continue
+      fi
       if container_exist $CONTAINER && ! container_running $CONTAINER && container_paths_exist $CONTAINER; then
         if [[ $DOCKER_CPU_ISOLATION_READY != yes ]] && ! run "$DOCKER_CPU_ISOLATION" prepare "$CONTAINER"; then
           log "$CONTAINER: could not apply CPU isolation; not starting container"
@@ -897,12 +908,20 @@ docker_status(){
   fi
 }
 
+docker_start_network_and_containers(){
+  local status=0
+  docker_network_start || status=$?
+  # Partial recovery can still start containers whose networks were restored.
+  [[ $status == 0 || $status == 2 ]] || return "$status"
+  docker_container_start &>/dev/null &
+  return "$status"
+}
+
 case "$1" in
 'start')
   docker_read_options
   docker_service_start
-  docker_network_start || exit $?
-  docker_container_start &>/dev/null &
+  docker_start_network_and_containers || exit $?
   ;;
 'stop')
   docker_container_stop
@@ -924,8 +943,7 @@ case "$1" in
   sleep 1
   docker_read_options
   docker_service_start
-  docker_network_start || exit $?
-  docker_container_start &>/dev/null &
+  docker_start_network_and_containers || exit $?
   ;;
 'status')
   docker_status

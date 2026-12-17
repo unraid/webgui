@@ -107,15 +107,38 @@ rebuild_network_container(){
 }
 docker_network_start
 status=$?
-[[ $status == 1 ]] || exit 2
+[[ $status == 2 ]] || exit 3
 [[ $(cat "$1/rebuilds") == $'first br0 eth0\nsecond br0 eth0' ]] || exit 3
 command grep -q '<Network>br0</Network>' "$1/first.xml" || exit 4
 command grep -q '<Network>eth0</Network>' "$1/second.xml" || exit 5
 exit "$status"
-''', expected_status=1)
+''', expected_status=2)
         self.assertIn("failed to rebuild container second: Extra Parameters need review", out)
         self.assertIn("Network recovery incomplete.", out)
         self.assertNotIn("Network started.", out)
+
+    def test_partial_recovery_keeps_unrelated_autostart(self):
+        exercise(r'''
+DOCKER_ROOT=$1
+DOCKER_CPU_ISOLATION_READY=yes
+printf 'good 0\nfailed 0\n' >"$DOCKER_ROOT/unraid-autostart"
+docker_network_start(){ declare -gA FAILED_NETWORK_RECOVERY=([failed]=1); return 2; }
+container_exist(){ return 0; }
+container_running(){ return 1; }
+container_paths_exist(){ return 0; }
+container_add_route(){ :; }
+docker(){ [[ $1 == start ]] && echo "$2" >>"$DOCKER_ROOT/started"; }
+docker_start_network_and_containers
+status=$?
+wait
+[[ $status == 2 && $(cat "$DOCKER_ROOT/started") == good ]] || exit 3
+rm "$DOCKER_ROOT/started"
+docker_network_start(){ return 1; }
+docker_start_network_and_containers
+status=$?
+wait
+[[ $status == 1 && ! -e "$DOCKER_ROOT/started" ]] || exit 4
+''')
 
     def test_stop_removes_owned_links_even_without_docker_network_records(self):
         out = exercise(r'''
