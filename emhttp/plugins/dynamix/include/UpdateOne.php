@@ -65,11 +65,24 @@ switch ($data['id']) {
 		$DockerClient = new DockerClient();
 		$DockerTemplates = new DockerTemplates();
 		$containers = $DockerClient->getDockerContainers();
+		$subnet = DockerUtil::network(DockerUtil::custom());
+		$pending = [];
 		foreach ($map as $name => $cpuset) {
 			/* set full path of template file */
-			$file = $DockerTemplates->getUserTemplate($name);
+			try {
+				$file = $DockerTemplates->getUserTemplate($name, requireUnique:true);
+			} catch (DockerTemplateSelectionException $e) {
+				$reply = ['error' => htmlspecialchars($e->getMessage(), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')];
+				break 2;
+			}
 			if ( ! is_file($file) ) continue;
-			$xml = simplexml_load_file($file);
+			// Read the selected file directly so libxml cannot decode parts of its name.
+			$contents = file_get_contents($file);
+			$xml = $contents !== false ? simplexml_load_string($contents) : false;
+			if (!$xml || (string)$xml->Name !== (string)$name) {
+				$reply = ['error' => htmlspecialchars($name.': '._('Could not read container template'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')];
+				break 2;
+			}
 			if ($xml->CPUset) {
 				/* update node */
 				if ($xml->CPUset != $cpuset || strlen($xml->CPUset) != strlen($cpuset)) $xml->CPUset = $cpuset;
@@ -80,12 +93,25 @@ switch ($data['id']) {
 			/* only act on changes */
 			foreach ($containers as $ct) if ($ct['Name'] == $name) break;
 			if ($ct['CPUset'] != $cpuset || strlen($ct['CPUset']) != strlen($cpuset)) {
-				$changes[] = $name;
-				/* used by UpdateTwo.php to read new assignments */
-				file_put_contents_atomic($file, $xml->saveXML());
-				exec("sed -ri 's/^(<CPUset)/  \\1/;s/><(\\/Container)/>\\n  <\\1/' \"$file\""); /* aftercare */
+				// Validate every changed template before writing any of them.
+				// UpdateTwo would otherwise refuse a rebuild after Step 1 saved it.
+				$updated = $xml->saveXML();
+				try {
+					xmlToVar($updated);
+				} catch (DockerTemplateValueException $e) {
+					$reply = ['error' => htmlspecialchars(dockerTemplateValueMessage($e, $name), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')];
+					break 2;
+				}
+				$pending[] = [$name, $file, $updated];
 			}
 		}
+		foreach ($pending as [$name, $file, $updated]) {
+			$changes[] = $name;
+			/* used by UpdateTwo.php to read new assignments */
+			file_put_contents_atomic($file, $updated);
+			exec("sed -ri 's/^(<CPUset)/  \\1/;s/><(\\/Container)/>\\n  <\\1/' ".escapeshellarg($file)); /* aftercare */
+		}
+
 		$reply = ['success' => (count($changes) ? implode(';', $changes) : '')];
 		break;
 	case 'is':

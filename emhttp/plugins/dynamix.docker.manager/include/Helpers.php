@@ -215,9 +215,61 @@ function postToXML($post, $setOwnership=false) {
   return $dom->saveXML();
 }
 
-function xmlToVar($xml) {
+class DockerTemplateSelectionException extends RuntimeException {}
+
+// Configuration values must not change silently when template security filtering runs.
+class DockerTemplateValueException extends RuntimeException {
+  public function __construct(public readonly array $fields) {
+    parent::__construct(implode(', ', $fields));
+  }
+}
+
+// Field names come from code and row numbers, never from template values.
+function dockerTemplateFieldList(array $fields) {
+  $labels = ['ExtraParams'=>_('Extra Parameters'), 'PostArgs'=>_('Post Arguments'),
+    'CPUset'=>_('CPU Pinning'), 'MyIP'=>_('Fixed IP address'), 'MyMAC'=>_('MAC address')];
+  return implode(', ', array_map(fn($field) => $labels[$field] ?? $field, $fields));
+}
+
+function dockerTemplateValueMessage(DockerTemplateValueException $error, $container = '') {
+  $message = _('Docker template values need correction before applying changes').': '.dockerTemplateFieldList($error->fields);
+  return $container !== '' ? $container.': '.$message : $message;
+}
+
+function dockerTemplateConfigValue($value, $default, $type) {
+  if (strlen($value)) return $value;
+  return $type === 'Variable' ? explode('|', $default, 2)[0] : $default;
+}
+
+// The submitted values are available when saving from the editor. Check the
+// XML round trip as well as the runtime filter (legacy XML may be encoded
+// differently). Preserve the existing MAC and empty-value fallback rules.
+function validatePostedTemplateValues($xml, $post) {
+  $parsed = xmlToVar($xml);
+  $issues = [];
+  $extra = $post['contExtraParams'];
+  if ($parsed['MyMAC'] && !hasNetworkParam($extra)) $extra = removeMacAddressParam($extra);
+  if ($parsed['ExtraParams'] !== $extra) $issues[] = 'ExtraParams';
+  if ($parsed['PostArgs'] !== $post['contPostArgs']) $issues[] = 'PostArgs';
+  foreach ($parsed['Config'] as $index => $config) {
+    $default = $post['confDefault'][$index];
+    $value = $post['confValue'][$index];
+    $expected = ['Default'=>$default, 'Value'=>dockerTemplateConfigValue($value, $default, $post['confType'][$index]), 'Target'=>$post['confTarget'][$index]];
+    foreach ($expected as $field => $input) {
+      if (($config[$field] ?? '') !== $input) $issues[] = 'Config #'.($index + 1).' '.$field;
+    }
+  }
+  if ($issues) throw new DockerTemplateValueException($issues);
+  return $parsed;
+}
+
+// The editor may request a filtered preview plus the fields requiring repair.
+// Every command-generation caller uses strict mode (the default).
+function xmlToVar($xml, &$repairFields = null) {
   global $subnet;
-  $xml                                 = is_file($xml) ? simplexml_load_file($xml) : simplexml_load_string($xml);
+  $issues = [];
+  // Read the exact file before XML parsing. libxml interprets percent escapes in paths.
+  $xml                                 = simplexml_load_string(is_file($xml) ? file_get_contents($xml) : $xml);
   $out                                 = [];
   $out['Name']                         = preg_replace('/\s+/', '', xml_decode($xml->Name));
   $out['Repository']                   = xml_decode($xml->Repository);
@@ -270,13 +322,12 @@ function xmlToVar($xml) {
   if (isset($xml->Config)) {
     foreach ($xml->Config as $config) {
       $c = [];
+      $index = count($out['Config']) + 1;
       $isVariable = (string)$config['Type'] === 'Variable';
-      $value = xml_decode($config);
-      $default = xml_decode($config['Default']);
-      if (!strlen($value) && xml_decode($config['Type']) === 'Variable' && str_contains($default, '|')) {
-        $default = explode('|', $default)[0];
-      }
-      $c['Value'] = strlen($value) ? $value : $default;
+      $decodedValue = xml_decode($config);
+      // SimpleXML has already decoded Config element text.
+      if ($decodedValue !== strval($config)) $issues[] = "Config #$index Value";
+      $c['Value'] = dockerTemplateConfigValue($decodedValue, xml_decode($config['Default']), xml_decode($config['Type']));
       foreach ($config->attributes() as $key => $value) {
         $literal = $isVariable && in_array($key, ['Default', 'Value'], true);
         $value = xml_decode($value);
@@ -293,6 +344,9 @@ function xmlToVar($xml) {
         $c[$key] = $literal
           ? $value
           : strip_tags(html_entity_decode($value));
+        if (in_array($key, ['Target','Default','Value'], true) && $c[$key] !== $value) {
+          $issues[] = "Config #$index $key";
+        }
       }
       $out['Config'][] = $c;
     }
@@ -390,7 +444,35 @@ function xmlToVar($xml) {
       }
     }
   }
+  // Keep all existing filtering and validation. Detect changes to runtime
+  // data separately from intentional filtering of descriptive metadata.
+  $original = $out;
   xmlSecurity($out);
+  $runtimeFields = ['Name','Repository','Registry','Network','ExtraNetworks','MyIP','MyMAC',
+    'Shell','Privileged','WebUI','Icon','ExtraParams','PostArgs','CPUset','Memory'];
+  foreach ($out as $field => $value) {
+    if (!in_array($field, $runtimeFields, true) && !str_starts_with($field, 'Tailscale')) continue;
+    if ($value !== $original[$field]) $issues[] = $field;
+    // Preserve ordinary spaces. Do not change the treatment of control
+    // whitespace in raw shell fragments that the old command builder would
+    // have collapsed against another whitespace character or a separator.
+    if (in_array($field, ['ExtraParams','PostArgs'], true) &&
+        preg_match('/[^\S ]\s|\s[^\S ]|^[^\S ]|[^\S ]$/D', $value)) $issues[] = $field;
+  }
+  foreach ($out['Config'] as $index => $config) {
+    foreach (['Value','Default','Target'] as $field) {
+      $value = $config[$field] ?? '';
+      if ($value !== ($original['Config'][$index][$field] ?? '')) {
+        $issues[] = 'Config #'.($index + 1).' '.$field;
+      }
+    }
+  }
+  $issues = array_values(array_unique($issues));
+  if (is_array($repairFields)) {
+    $repairFields = $issues;
+  } elseif ($issues) {
+    throw new DockerTemplateValueException($issues);
+  }
   return $out;
 }
 
@@ -580,7 +662,7 @@ function xmlToCommand($xml, $create_paths=false) {
   if ($pidsLimit === null) {
     $pid_limit = "--pids-limit ";
     if (($docker_cfg['DOCKER_PID_LIMIT']??'') != "") {
-      $pid_limit .= $docker_cfg['DOCKER_PID_LIMIT'];
+      $pid_limit .= preg_replace('/\s\s+/', ' ', $docker_cfg['DOCKER_PID_LIMIT']);
     } else {
       $pid_limit .= "2048";
     }
@@ -588,9 +670,28 @@ function xmlToCommand($xml, $create_paths=false) {
     $pid_limit = "";
   }
 
-  $cmd = sprintf($docroot.'/plugins/dynamix.docker.manager/scripts/docker create %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s',
-         $cmdName, $TS_entrypoint, $cmdNetwork, $cmdMyIP, $cmdCPUset, $cmdMemory, $pid_limit, $cmdPrivileged, implode(' -e ', $Variables), $TS_hostname, $TS_exitnode, $TS_exitnode_ip, $TS_lan_access, $TS_routes, $TS_accept_routes, $TS_ssh, $TS_userspace_networking, $TS_serve_funnel, $TS_serve_port, $TS_serve_target, $TS_serve_local_path, $TS_serve_protocol, $TS_serve_protocol_port, $TS_serve_path, $TS_daemon_params, $TS_extra_params, $TS_state_dir, $TS_troubleshooting, $TS_postargs, implode(' -l ', $Labels), $TS_web_ui, $TS_hostname_label, implode(' -p ', $Ports), implode(' -v ', $Volumes), $TS_hook, $TS_cap, $TS_tundev, implode(' --device=', $Devices), $xml['ExtraParams'], '-- '.escapeshellarg($xml['Repository']), $xml['PostArgs']);
-  return [preg_replace('/\s\s+/', ' ', $cmd), $xml['Name'], $xml['Repository']];
+  // Join generated command fragments, not the contents of quoted arguments.
+  // Collapsing whitespace across the finished command corrupts data values.
+  $parts = [
+    $cmdName, $TS_entrypoint, $cmdNetwork, $cmdMyIP, $cmdCPUset, $cmdMemory,
+    $pid_limit, $cmdPrivileged, implode(' -e ', $Variables), $TS_hostname,
+    $TS_exitnode, $TS_exitnode_ip, $TS_lan_access, $TS_routes, $TS_accept_routes,
+    $TS_ssh, $TS_userspace_networking, $TS_serve_funnel, $TS_serve_port,
+    $TS_serve_target, $TS_serve_local_path, $TS_serve_protocol, $TS_serve_protocol_port,
+    $TS_serve_path, $TS_daemon_params, $TS_extra_params, $TS_state_dir,
+    $TS_troubleshooting, $TS_postargs, implode(' -l ', $Labels), $TS_web_ui,
+    $TS_hostname_label, implode(' -p ', $Ports), implode(' -v ', $Volumes),
+    $TS_hook, $TS_cap, $TS_tundev, implode(' --device=', $Devices),
+  ];
+  $cmd = $docroot.'/plugins/dynamix.docker.manager/scripts/docker create';
+  foreach ($parts as $part) {
+    $part = trim($part, ' ');
+    if ($part !== '') $cmd .= ' '.$part;
+  }
+  if ($xml['ExtraParams'] !== '') $cmd .= ' '.$xml['ExtraParams'];
+  $cmd .= ' -- '.escapeshellarg($xml['Repository']);
+  if ($xml['PostArgs'] !== '') $cmd .= ' '.$xml['PostArgs'];
+  return [$cmd, $xml['Name'], $xml['Repository']];
 }
 
 // Attach a container to additional custom networks after it has been created.

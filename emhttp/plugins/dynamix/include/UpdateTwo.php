@@ -144,8 +144,14 @@ case 'ct':
 	$subnet = DockerUtil::network(DockerUtil::custom());
 
 	/* get full template path */
-	$xml = $DockerTemplates->getUserTemplate($name);
-	list($cmd, $ct, $repository) = xmlToCommand($xml);
+	try {
+		$xml = $DockerTemplates->getUserTemplate($name, requireUnique:true);
+		list($cmd, $ct, $repository) = xmlToCommand($xml);
+	} catch (DockerTemplateValueException|DockerTemplateSelectionException $e) {
+		$message = $e instanceof DockerTemplateValueException ? dockerTemplateValueMessage($e, $name) : $e->getMessage();
+		$reply = ['error' => htmlspecialchars($message, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')];
+		break;
+	}
 	$imageID = $DockerClient->getImageID($repository);
 
 	/* pull image */

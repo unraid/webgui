@@ -36,3 +36,19 @@ The test loads the real `rc.docker` network functions and replaces external
 commands with fixtures. It checks bridge shim ownership, driver cycles,
 cleanup failures, and the existing wireless and vhost cleanup paths.
 It does not need root or Docker.
+
+# Docker template value regression tests
+
+Run with PHP, DOM and SimpleXML:
+
+```sh
+php -d short_open_tag=1 tests/docker-template-values.php
+php -d short_open_tag=1 tests/docker-template-validation-endpoints.php
+```
+
+The first test covers accepted values, rejected transformations, and filtered
+editor previews. The second executes the real editor, create, dry-run, update and CPU
+assignment handlers with temporary templates and Docker test doubles. It checks
+that invalid input and unconfirmed repairs do not write templates, create paths
+or call Docker. No live Docker daemon or appliance is needed. Full browser and
+appliance validation is still required before release.
