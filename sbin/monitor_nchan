@@ -27,6 +27,8 @@ nchan_stop() {
   echo -n >$nchan_list
   pid=$(cat $pid_file)
   while IFS=$'\n' read -r nchan; do
+    # An empty scan still supplies one blank line through the here-string.
+    [[ -n $nchan ]] || continue
     [[ ${nchan##*/} == '.*' ]] && continue
     echo $nchan >>$nchan_list
     pkill --ns $pid -f $nchan
