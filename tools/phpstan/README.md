@@ -17,6 +17,11 @@ files, PHP shebang scripts, and PHP in `.page` and `.page-` templates. It report
 findings on added or edited lines as warnings. A PHPStan tool failure fails the
 job. The existing syntax checks still run.
 
+The summary shows how many diagnostics PHPStan found in all analyzed files,
+how many it annotated on edited lines, and how many fell outside those lines.
+When a PR has no changed runtime PHP files, the summary shows that PHPStan was
+skipped.
+
 For a full PHPStan report on a file, run it directly.
 
 ```sh

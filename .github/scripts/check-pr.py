@@ -108,7 +108,7 @@ def added_line_ranges(path, previous, base):
 
 def phpstan_warnings(files, base):
     if not files:
-        return
+        return [], 0
     root = Path.cwd()
     result = subprocess.run([
         "php", "-d", "short_open_tag=1", str(PHPSTAN_DIR / "vendor/bin/phpstan"),
@@ -122,6 +122,7 @@ def phpstan_warnings(files, base):
         raise RuntimeError(result.stderr.strip() or "PHPStan did not return JSON") from error
     if result.returncode not in (0, 1) or output["errors"]:
         raise RuntimeError("; ".join(output["errors"]) or f"PHPStan exited with status {result.returncode}")
+    warnings = []
     for filename, findings in (output["files"] or {}).items():
         path = Path(filename).relative_to(root)
         ranges = added_line_ranges(path, files[path], base)
@@ -130,7 +131,8 @@ def phpstan_warnings(files, base):
             if line is not None and (ranges is None or any(line in lines for lines in ranges)):
                 identifier = issue.get("identifier")
                 message = f'[{identifier}] {issue["message"]}' if identifier else issue["message"]
-                yield path, line, message
+                warnings.append((path, line, message))
+    return warnings, output["totals"]["file_errors"]
 
 
 def report(level, path, line, check, message):
@@ -181,13 +183,20 @@ def run(base, phpstan=False):
                 report("error", path, 1, check, str(error))
 
     checks = CHECKS
+    phpstan_summary = None
     if phpstan:
         checks += (PHPSTAN_CHECK,)
         scanned[PHPSTAN_CHECK] = len(php_files)
         try:
-            for path, line, message in phpstan_warnings(php_files, base):
-                findings[PHPSTAN_CHECK, "warning"] += 1
+            warnings, total = phpstan_warnings(php_files, base)
+            findings[PHPSTAN_CHECK, "warning"] = len(warnings)
+            for path, line, message in warnings:
                 report("warning", path, line, PHPSTAN_CHECK, message)
+            phpstan_summary = (
+                f"PHPStan diagnostics in analyzed files: {total} total, "
+                f"{len(warnings)} annotated on edited lines, {total - len(warnings)} outside edited lines."
+                if php_files else "PHPStan skipped because no runtime PHP files changed."
+            )
         except (OSError, RuntimeError, ValueError, KeyError, subprocess.CalledProcessError) as error:
             findings[PHPSTAN_CHECK, "error"] += 1
             message = str(error).replace("\r", " ").replace("\n", " ")
@@ -197,6 +206,8 @@ def run(base, phpstan=False):
     for check in checks:
         rows.append(f'| {check} | {scanned[check]} | {findings[check, "error"]} | {findings[check, "warning"]} |')
     summary = "\n".join(rows)
+    if phpstan_summary:
+        summary += f"\n\n{phpstan_summary}"
     print(summary)
     if summary_path := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(summary_path, "a", encoding="utf-8") as output:

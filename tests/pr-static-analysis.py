@@ -51,13 +51,14 @@ class StaticAnalysisTest(unittest.TestCase):
         self.write("module.js", "export const ok = true;\nthrow new Error('do not execute');\n")
         self.write("warning.sh", '#!/bin/bash\necho "$unassigned_variable"\n')
 
-        result = self.analyze()
+        result = self.analyze("--phpstan")
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("| Page validation | 2 | 0 | 0 |", result.stdout)
         self.assertIn("| PHP syntax | 0 | 0 | 0 |", result.stdout)
         self.assertIn("| ShellCheck | 2 | 0 | 1 |", result.stdout)
         self.assertIn("::warning file=warning.sh,line=2,title=ShellCheck::SC2154", result.stdout)
+        self.assertIn("PHPStan skipped because no runtime PHP files changed.", result.stdout)
         self.assertIn("| JavaScript syntax | 1 | 0 | 0 |", (self.root / "summary").read_text())
 
     def test_reports_regressions_at_source_lines(self):
@@ -100,6 +101,10 @@ class StaticAnalysisTest(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("| PHPStan | 2 | 0 | 2 |", result.stdout)
+        self.assertIn(
+            "3 total, 2 annotated on edited lines, 1 outside edited lines.",
+            (self.root / "summary").read_text(),
+        )
         self.assertIn(f"::warning file={page},line=6,title=PHPStan::[argument.type]", result.stdout)
         self.assertIn(f"::warning file={script},line=2,title=PHPStan::[argument.type]", result.stdout)
         self.assertNotIn(f"file={page},line=5,title=PHPStan", result.stdout)
