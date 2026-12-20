@@ -33,7 +33,7 @@ The job summary shows how many files each check covered.
 | JavaScript syntax | Standalone `.js`, `.mjs`, and `.cjs` files. | JavaScript parse errors. |
 | ShellCheck | `.sh` and shell shebang scripts. Existing findings are matched against the target baseline, including across renames. | New ShellCheck errors. New warnings appear as annotations. |
 
-From the repository root, run the same checks with Python 3.9+, PHP 8.4 with
+From the repository root, run these checks with Python 3.9+, PHP 8.4 with
 Tokenizer, Node.js 24, and ShellCheck on `PATH`.
 
 ```sh
@@ -44,3 +44,6 @@ Use your PR's target branch for `--base`. The command checks tracked changes
 against the merge base and includes staged and unstaged edits. Stage a new file
 to include it. Run the preview plugin on an Unraid server for runtime coverage,
 including JavaScript generated inside PHP templates.
+
+See the [PHPStan guide](tools/phpstan/README.md) for the PR's advisory PHP type
+checks and local setup.
