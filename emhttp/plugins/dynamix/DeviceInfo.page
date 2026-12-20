@@ -1131,7 +1131,7 @@ _(btrfs filesystem usage)_:
 <input type="hidden" name="#arg[3]" value="">
 
 &nbsp;
-: &nbsp;_(Current usage ratio)_: <?=round($usage, 1)?> % --- <?=($usage > 0 && $usage <= 50) ? "_(Full Balance recommended)_" : "_(No Balance required)_"?>
+: &nbsp;_(Current usage ratio)_: <?if (is_numeric($usage)):?><?=round((float)$usage, 1)?> % --- <?=($usage > 0 && $usage <= 50) ? "_(Full Balance recommended)_" : "_(No Balance required)_"?><?else:?>_(Not available)_<?endif;?>
 
 &nbsp;
 : <span class="inline-block">
