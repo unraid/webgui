@@ -30,6 +30,10 @@ function normalize($text, $glue='_') {
 function size($val) {
   return str_replace(',','',$val);
 }
+function ssd_endurance_remaining(?string $reading): ?float {
+  $used = rtrim($reading ?? '', '%');
+  return is_numeric($used) ? 100 - (float)$used : null;
+}
 function duration(&$hrs) {
   $time = ceil(time()/3600)*3600;
   $run = size($hrs);
@@ -108,7 +112,7 @@ case "attributes":
         if (is_numeric(size($value))) duration($value);
         break;
       case 'Percentage used':
-          $ssd_remaining = 100 - str_replace('%', '', $value);
+        $ssd_remaining = ssd_endurance_remaining($value) ?? $ssd_remaining;
         break;
       }
       if (str_ends_with($name, ', hours') && str_starts_with($value, 'minutes ')) {
@@ -128,11 +132,11 @@ case "attributes":
       if (str_ends_with($row, 'Percentage Used Endurance Indicator')) {
         // Probably a SATA SSD
         $info = explode(' ', trim(preg_replace('/\s+/',' ',$row)), 6);
-        $ssd_remaining = 100 - $info[3];
+        $ssd_remaining = ssd_endurance_remaining($info[3] ?? null) ?? $ssd_remaining;
       } elseif (str_starts_with($row, 'Percentage used endurance indicator:')) {
         // Probably a SAS SSD
-        [$name,$value] = array_map('trim',explode(':', $row));
-        $ssd_remaining = 100 - str_replace('%','',$value);
+        [, $value] = array_map('trim',explode(':', $row, 2));
+        $ssd_remaining = ssd_endurance_remaining($value) ?? $ssd_remaining;
       }
     }    
   }

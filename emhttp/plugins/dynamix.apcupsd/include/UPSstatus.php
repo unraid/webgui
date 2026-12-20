@@ -20,7 +20,7 @@ require_once "$docroot/webGui/include/Translations.php";
 
 require_once "$docroot/webGui/include/Helpers.php";
 $cfg = parse_plugin_cfg('dynamix.apcupsd');
-$overrideUpsCapacity = (int) htmlspecialchars($cfg['OVERRIDE_UPS_CAPACITY'] ?: 0);
+$overrideUpsCapacity = (int)($cfg['OVERRIDE_UPS_CAPACITY'] ?? 0);
 
 $state = [
   'ONLINE'   => _('Online'),
@@ -48,6 +48,8 @@ if (file_exists("/var/run/apcupsd.pid")) {
   exec("/sbin/apcaccess 2>/dev/null", $rows);
   for ($i=0; $i<count($rows); $i++) {
     [$key,$val] = array_map('trim',array_pad(explode(':',$rows[$i],2),2,''));
+    $reading = strtok($val,' ');
+    $number = is_numeric($reading) ? (float)$reading : null;
     switch ($key) {
     case 'MODEL':
       $status[0] = ['text' => $val, 'class' => $green];
@@ -57,33 +59,40 @@ if (file_exists("/var/run/apcupsd.pid")) {
       $status[1] = $val ? ['text' => $text, 'class' => strpos($val,'ONLINE')!==false ? $green : $red] : ['text' => _('Refreshing').'...', 'class' => $orange];
       break;
     case 'BCHARGE':
-      $charge = round(strtok($val,' '));
+      if ($number === null) break;
+      $charge = round($number);
       $status[2] = ['text' => "$charge %", 'class' => $charge>$level ? $green : $red];
       break;
     case 'TIMELEFT':
-      $time = round(strtok($val,' '));
+      if ($number === null) break;
+      $time = round($number);
       $unit = _('minutes');
       $status[3] = ['text' => "$time $unit", 'class' => $time>$runtime ? $green : $red];
       break;
     case 'NOMPOWER':
-      $power = (float)strtok($val,' ');
+      if ($number === null) break;
+      $power = $number;
       $status[4] = ['text' => "$power W", 'class' => $power>0 ? $green : $red];
       break;
     case 'LOADPCT':
-      $load = (float)strtok($val,' ');
+      if ($number === null) break;
+      $load = $number;
       $status[5] = ['text' => round($load)." %", 'class' => ''];
       break;
     case 'OUTPUTV':
-      $output = round((float)strtok($val,' '));
+      if ($number === null) break;
+      $output = round($number);
       $status[6] = ['text' => "$output V", 'class' => ''];
       break;
     case 'NOMINV':
-      $volt = (float)strtok($val,' ');
+      if ($number === null) break;
+      $volt = $number;
       $minv = floor($volt / 1.1); // +/- 10% tolerance
       $maxv = ceil($volt * 1.1);
       break;
     case 'LINEFREQ':
-      $freq = round((float)strtok($val,' '));
+      if ($number === null) break;
+      $freq = round($number);
       break;
     }
     $result[] = ['key' => $key, 'value' => $val];

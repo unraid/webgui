@@ -39,6 +39,9 @@ jobs:
       - name: Test the analyzers
         run: python3 tests/pr-static-analysis.py
 
+      - name: Test hardware status rendering
+        run: php tests/hardware-status.php
+
       - name: Test the page language server
         run: |
           npm ci --prefix tools/page-language --ignore-scripts

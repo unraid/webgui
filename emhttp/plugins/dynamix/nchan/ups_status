@@ -74,12 +74,13 @@ while (true) {
   if (file_exists("/var/run/apcupsd.pid")) {
     // get battery-level and runtime settings
     $cfg = parse_plugin_cfg('dynamix.apcupsd');
-    $level = $cfg['BATTERYLEVEL'] ?: 10;
-    $runtime = $cfg['MINUTES'] ?: 5;
-    $overrideUpsCapacity = (int) htmlspecialchars($cfg['OVERRIDE_UPS_CAPACITY'] ?: 0);
+    $level = ($cfg['BATTERYLEVEL'] ?? '') ?: 10;
+    $runtime = ($cfg['MINUTES'] ?? '') ?: 5;
+    $overrideUpsCapacity = (int)($cfg['OVERRIDE_UPS_CAPACITY'] ?? 0);
     exec("/sbin/apcaccess -u 2>/dev/null", $rows);
     foreach ($rows as $row) {
-      [$key, $val] = array_map('trim', explode(':', $row, 2));
+      [$key, $val] = array_map('trim', array_pad(explode(':', $row, 2), 2, ''));
+      $number = is_numeric($val) ? (float)$val : null;
       switch ($key) {
       case 'MODEL':
         $echo[0] = $val;
@@ -89,33 +90,40 @@ while (true) {
         $echo[1] = $val ? (strpos($val,'ONLINE')!==false ? "<span $green>$text</span>" : "<span $red>$text</span>") : "<span $orange>"._('Refreshing')."...</span>";
         break;
       case 'BCHARGE':
-        $charge = round($val);
+        if ($number === null) break;
+        $charge = round($number);
         $echo[2] = $charge>$level ? "<span $green>$charge %</span>" : "<span $red>$charge %</span>";
         break;
       case 'TIMELEFT':
-        $time = round($val);
+        if ($number === null) break;
+        $time = round($number);
         $unit = _('minutes');
         $echo[3] = $time>$runtime ? "<span $green>$time $unit</span>" : "<span $red>$time $unit</span>";
         break;
       case 'NOMPOWER':
-        $power = $val;
-        $echo[4] = $power>0 ? "<span $green>$power W</span>" : "<span $red>$power W</span>";
+        if ($number === null) break;
+        $power = $number;
+        $echo[4] = $power>0 ? "<span $green>$val W</span>" : "<span $red>$val W</span>";
         break;
       case 'LOADPCT':
-        $load = $val;
+        if ($number === null) break;
+        $load = $number;
         $echo[5] = round($load)." %";
         break;
       case 'OUTPUTV':
-        $output = round($val);
+        if ($number === null) break;
+        $output = round($number);
         $echo[6] = "$output V";
         break;
       case 'NOMINV':
-        $volt = $val;
+        if ($number === null) break;
+        $volt = $number;
         $minv = floor($volt / 1.1); // +/- 10% tolerance
         $maxv = ceil($volt * 1.1);
         break;
       case 'LINEFREQ':
-        $freq = round($val);
+        if ($number === null) break;
+        $freq = round($number);
         break;
       }
     }

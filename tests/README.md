@@ -36,3 +36,10 @@ The test loads the real `rc.docker` network functions and replaces external
 commands with fixtures. It checks bridge shim ownership, driver cycles,
 cleanup failures, and the existing wireless and vhost cleanup paths.
 It does not need root or Docker.
+
+## Hardware status
+
+Run `php tests/hardware-status.php` to check UPS settings and dashboard output,
+SMART endurance, and the Btrfs balance form with simulated command output. The
+test covers valid, zero, missing, and non-numeric readings without accessing
+hardware.
