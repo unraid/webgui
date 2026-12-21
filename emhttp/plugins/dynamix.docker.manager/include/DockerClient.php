@@ -547,13 +547,19 @@ class DockerUpdate{
 	 * @return string|null Manifest digest, or null if the lookup fails or no digest is available.
 	 */
 	public function getRemoteVersionV2($image) {
+		return $this->registryManifest($image)['digest'] ?? null;
+	}
+
+	// ['digest', 'body'] of the tag's manifest by HEAD, or of manifest $reference by GET (which needs one); null on failure
+	private function registryManifest($image, $reference=null, $method='HEAD') {
+		if ($reference !== null && !preg_match('/^sha256:[0-9a-f]{64}$/', $reference)) return null;
 		extract(DockerUtil::parseImageTag($image));
 		/*
 		 * Step 1: Check whether or not the image is in a private registry, get corresponding auth data and generate manifest url
 		 */
 		$DockerClient = new DockerClient();
 		$registryAuth = $DockerClient->getRegistryAuth($image);
-		$manifestURL = sprintf('%s%s%s/manifests/%s', $registryAuth['apiUrl'], $registryAuth['repository'], $registryAuth['imageName'], $registryAuth['imageTag']);
+		$manifestURL = sprintf('%s%s%s/manifests/%s', $registryAuth['apiUrl'], $registryAuth['repository'], $registryAuth['imageName'], $reference ?? $registryAuth['imageTag']);
 		$origin = parse_url($manifestURL);
 		$sourceAuth = $registryAuth;
 		$getRegistryHandle = static function($url, $method='GET') {
@@ -590,7 +596,7 @@ class DockerUpdate{
 			 * Step 2: Get www-authenticate header from manifest url to generate token or basic auth
 			 */
 			$header = ['Accept: application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.docker.distribution.manifest.v2+json,application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json'];
-			$digest_ch = $getRegistryHandle($manifestURL, 'HEAD');
+			$digest_ch = $getRegistryHandle($manifestURL, $method);
 			preg_match('@www-authenticate:\s*Bearer\s*(.*)@i', $reply, $matches);
 			if (!empty($matches[1])) {
 				$strArgs = explode(',', $matches[1]);
@@ -638,6 +644,8 @@ class DockerUpdate{
 				//$this->debug('Error: curl error getting manifest: '.curl_error($digest_ch));
 				return null;
 			}
+			// A manifest asked for by its digest is its own checksum; any other answer takes the redirect path below
+			if ($method === 'GET' && 'sha256:'.hash('sha256', (string)$reply) === $reference) return ['digest' => $reference, 'body' => $reply];
 			$responses = preg_split('/\r?\n\r?\n/', trim($reply));
 			$reply = end($responses);
 			preg_match('@Docker-Content-Digest:\s*(.*)@i', $reply, $matches);
@@ -651,7 +659,7 @@ class DockerUpdate{
 			}
 			$digest = trim($matches[1]);
 			//$this->debug('Remote Digest: '.$digest);
-			return $digest;
+			return ['digest' => $digest, 'body' => null];
 		}
 		return null;
 	}
@@ -688,8 +696,11 @@ class DockerUpdate{
 				// image has no repo digest (e.g. built locally), keep the last known value
 				$localVersion = $updateStatus[$img]['local'];
 			}
+			// A rebuild for other platforms gives the tag a new digest and leaves this server's image as it was
+			$platform = ($localVersion && $remoteVersion && $localVersion != $remoteVersion) ? $this->platformImage($img, $remoteVersion, $updateStatus[$img] ?? []) : null;
+			if ($platform['same'] ?? false) $localVersion = $remoteVersion;
 			$status = ($localVersion && $remoteVersion) ? (($remoteVersion == $localVersion) ? 'true' : 'false') : 'undef';
-			$updateStatus[$img] = ['local' => $localVersion, 'remote' => $remoteVersion, 'status' => $status];
+			$updateStatus[$img] = ['local' => $localVersion, 'remote' => $remoteVersion, 'status' => $status] + ($platform ?? []);
 			//$this->debug("Update status: Image='$img', Local='$localVersion', Remote='$remoteVersion', Status='$status'");
 		}
 		DockerUtil::saveJSON($dockerManPaths['update-status'], $updateStatus);
@@ -713,6 +724,32 @@ class DockerUpdate{
 		if ($remote !== null && in_array($remote, $digests, true)) return $remote;
 
 		return end($digests);
+	}
+
+	// ['image' => local Id, 'same' => manifest $remote holds it for this platform], or null when either side is unknown
+	// Must stay on a graph driver (rc.docker sets one): there an image Id is its config digest
+	private function platformImage($image, $remote, $last) {
+		$DockerClient = new DockerClient();
+		$local = $DockerClient->getDockerJSON('/images/'.$image.'/json');
+		$id = $local['Id'] ?? null;
+		if (!is_string($id) || $id === '') return null;
+		// Reuse an earlier answer for the same digest and image: manifest GETs count against Docker Hub's pull limit
+		if (($last['remote'] ?? null) === $remote && ($last['image'] ?? null) === $id && is_bool($last['same'] ?? null)) return ['image' => $id, 'same' => $last['same']];
+		$manifest = json_decode($this->registryManifest($image, $remote, 'GET')['body'] ?? '', true);
+		if (isset($manifest['manifests']) && is_array($manifest['manifests'])) {
+			$digest = null;
+			foreach ($manifest['manifests'] as $entry) {
+				$platform = $entry['platform'] ?? [];
+				if (($platform['os'] ?? null) !== ($local['Os'] ?? '') || ($platform['architecture'] ?? null) !== ($local['Architecture'] ?? '')) continue;
+				if (($platform['variant'] ?? '') !== ($local['Variant'] ?? '')) continue;
+				$digest = $entry['digest'] ?? null;
+				break;
+			}
+			if (!is_string($digest)) return ['image' => $id, 'same' => false];
+			$manifest = json_decode($this->registryManifest($image, $digest, 'GET')['body'] ?? '', true);
+		}
+		$config = $manifest['config']['digest'] ?? null;
+		return is_string($config) ? ['image' => $id, 'same' => $config === $id] : null;
 	}
 
 	public function setUpdateStatus($image, $version) {
