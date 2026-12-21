@@ -552,7 +552,7 @@ class DockerUpdate{
 
 	// ['digest', 'body'] of the tag's manifest by HEAD, or of manifest $reference by GET (which needs one); null on failure
 	private function registryManifest($image, $reference=null, $method='HEAD') {
-		if ($reference !== null && !preg_match('/^sha256:[0-9a-f]{64}$/', $reference)) return null;
+		if ($reference !== null && !preg_match('/^sha256:[0-9a-f]{64}\z/', $reference)) return null;
 		extract(DockerUtil::parseImageTag($image));
 		/*
 		 * Step 1: Check whether or not the image is in a private registry, get corresponding auth data and generate manifest url

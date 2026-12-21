@@ -148,6 +148,9 @@ $GLOBALS['registry']['sha256:short'] = json_encode(['config' => ['digest' => 'sh
 $bad = index([['sha256:short', $amd64]]);
 fresh($bad);
 same([false, [$url($bad)]], check(), 'An entry with a malformed digest is not asked for');
+$bad = index([[$local."\n", $amd64]]);
+fresh($bad);
+same([false, [$url($bad)]], check(), 'An entry digest with a trailing newline is not asked for');
 
 // Without a remote digest or the local image Id there is nothing to compare, and the registry is not asked
 fresh(null);
