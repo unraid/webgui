@@ -77,7 +77,7 @@ function index(array $entries) {
 }
 
 // check: one update check of the image; returns what Unraid's Docker page reads (true up to date, false update ready)
-// and the GET requests it made
+// and the manifest GETs it made
 function check() {
   $GLOBALS['requests'] = [];
   (new DockerUpdate())->reloadUpdateStatus('test:latest');
@@ -152,15 +152,15 @@ $bad = index([[$local."\n", $amd64]]);
 fresh($bad);
 same([false, [$url($bad)]], check(), 'An entry digest with a trailing newline is not asked for');
 
-// Without a remote digest or the local image Id there is nothing to compare, and the registry is not asked
+// Without a remote digest or the local image Id there is nothing to compare, and no manifest GET is sent
 fresh(null);
-same([null, []], check(), 'A failed tag lookup asks for no manifest');
+same([null, []], check(), 'A failed tag lookup sends no manifest GET');
 fresh($list, '');
-same([false, []], check(), 'An image without an Id keeps the update and asks for no manifest');
+same([false, []], check(), 'An image without an Id keeps the update and sends no manifest GET');
 
-// Equal digests need no registry request, and a locally built image (no repo digest) is not checked
+// Equal digests need no manifest GET, and a locally built image (no repo digest) is not checked
 fresh('sha256:'.str_repeat('a', 64));
-same([true, []], check(), 'Equal digests are up to date without a GET');
+same([true, []], check(), 'Equal digests are up to date without a manifest GET');
 fresh($list);
 $GLOBALS['inspect']['RepoDigests'] = [];
 same([null, []], check(), 'An image without a repo digest stays unknown');
