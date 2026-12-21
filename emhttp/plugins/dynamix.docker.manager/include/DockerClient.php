@@ -694,11 +694,15 @@ class DockerUpdate{
 			$localVersion = $this->inspectLocalVersion($img, $remoteVersion);
 			if ($localVersion === null && !empty($updateStatus[$img]) && array_key_exists('local', $updateStatus[$img])) {
 				// image has no repo digest (e.g. built locally), keep the last known value
-				$localVersion = $updateStatus[$img]['local'];
+				$localVersion = $updateStatus[$img]['digest'] ?? $updateStatus[$img]['local'];
 			}
 			// A rebuild for other platforms gives the tag a new digest and leaves this server's image as it was
 			$platform = ($localVersion && $remoteVersion && $localVersion != $remoteVersion) ? $this->platformImage($img, $remoteVersion, $updateStatus[$img] ?? []) : null;
-			if ($platform['same'] ?? false) $localVersion = $remoteVersion;
+			if ($platform['same'] ?? false) {
+				// the image's own digest, for the fallback above: another image may take the tag
+				$platform['digest'] = $localVersion;
+				$localVersion = $remoteVersion;
+			}
 			$status = ($localVersion && $remoteVersion) ? (($remoteVersion == $localVersion) ? 'true' : 'false') : 'undef';
 			$updateStatus[$img] = ['local' => $localVersion, 'remote' => $remoteVersion, 'status' => $status] + ($platform ?? []);
 			//$this->debug("Update status: Image='$img', Local='$localVersion', Remote='$remoteVersion', Status='$status'");

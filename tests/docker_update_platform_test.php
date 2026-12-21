@@ -102,9 +102,17 @@ $list = index([[image('sha256:attestation'), $attestation], [$other, $arm64], [$
   [$other, ['os' => 'linux', 'architecture' => '386']], [$local, $amd64]]);
 fresh($list);
 same([true, [$url($list), $url($local)]], check(), 'A list whose entry for this platform holds the local image is up to date');
-same(['local' => $list, 'remote' => $list, 'status' => 'true', 'image' => 'sha256:local-config', 'same' => true],
-  $GLOBALS['statusFile']['test:latest'], 'The status file says up to date with equal digests');
+$entry = ['local' => $list, 'remote' => $list, 'status' => 'true', 'image' => 'sha256:local-config', 'same' => true, 'digest' => 'sha256:'.str_repeat('a', 64)];
+same($entry, $GLOBALS['statusFile']['test:latest'], 'The status file says up to date with equal digests, and keeps the image\'s own');
 same([true, []], check(), 'The next check of the same digest and image sends no manifest GET');
+
+// That image loses its repo digest: its answer still holds. Another image without one takes the tag: it does not inherit the answer
+$GLOBALS['inspect']['RepoDigests'] = [];
+same([true, []], check(), 'The same image without a repo digest stays up to date');
+same($entry, $GLOBALS['statusFile']['test:latest'], 'The entry of the same image without a repo digest is unchanged');
+$GLOBALS['inspect']['Id'] = 'sha256:built-config';
+same([false, [$url($list), $url($local)]], check(), 'An image built under the tag is compared by its own Id');
+same([false, []], check(), 'An image built under the tag stays an update without another manifest GET');
 
 // This platform's image changed: an update, and the answer is kept too
 $changed = index([[$local, $arm64], [$other, $amd64]]);
@@ -158,11 +166,11 @@ same([null, []], check(), 'A failed tag lookup sends no manifest GET');
 fresh($list, '');
 same([false, []], check(), 'An image without an Id keeps the update and sends no manifest GET');
 
-// Equal digests need no manifest GET, and a locally built image (no repo digest) is not checked
+// Equal digests need no manifest GET, and an image with no repo digest and no earlier entry is not checked
 fresh('sha256:'.str_repeat('a', 64));
 same([true, []], check(), 'Equal digests are up to date without a manifest GET');
 fresh($list);
 $GLOBALS['inspect']['RepoDigests'] = [];
-same([null, []], check(), 'An image without a repo digest stays unknown');
+same([null, []], check(), 'An image without a repo digest or an earlier entry stays unknown');
 
 echo "Docker update platform tests passed.\n";
