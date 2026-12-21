@@ -104,7 +104,7 @@ fresh($list);
 same([true, [$url($list), $url($local)]], check(), 'A list whose entry for this platform holds the local image is up to date');
 same(['local' => $list, 'remote' => $list, 'status' => 'true', 'image' => 'sha256:local-config', 'same' => true],
   $GLOBALS['statusFile']['test:latest'], 'The status file says up to date with equal digests');
-same([true, []], check(), 'The next check of the same digest and image asks the registry nothing');
+same([true, []], check(), 'The next check of the same digest and image sends no manifest GET');
 
 // This platform's image changed: an update, and the answer is kept too
 $changed = index([[$local, $arm64], [$other, $amd64]]);
@@ -112,7 +112,7 @@ fresh($changed);
 same([false, [$url($changed), $url($other)]], check(), 'A new image for this platform is an update');
 same(['local' => 'sha256:'.str_repeat('a', 64), 'remote' => $changed, 'status' => 'false', 'image' => 'sha256:local-config', 'same' => false],
   $GLOBALS['statusFile']['test:latest'], 'The status file keeps the local digest for an update');
-same([false, []], check(), 'A pending update is not asked about again while nothing changed');
+same([false, []], check(), 'A pending update sends no manifest GET again while nothing changed');
 $GLOBALS['inspect']['Id'] = 'sha256:pulled-config';
 same([false, [$url($changed), $url($other)]], check(), 'A different local image is checked again');
 
@@ -120,7 +120,7 @@ same([false, [$url($changed), $url($other)]], check(), 'A different local image 
 $armOnly = index([[$local, $arm64]]);
 fresh($armOnly);
 same([false, [$url($armOnly)]], check(), 'A list without this platform is an update');
-same([false, []], check(), 'A list without this platform is not asked about again');
+same([false, []], check(), 'A list without this platform sends no manifest GET again');
 
 // An entry for a variant of this platform is not this server's image
 $variants = index([[$other, $amd64 + ['variant' => 'v3']], [$local, $amd64]]);
@@ -137,7 +137,7 @@ fresh($list);
 $GLOBALS['failing'] = [$local];
 same([false, [$url($list), $url($local)]], check(), 'A failed request leaves the update as it was');
 same(false, isset($GLOBALS['statusFile']['test:latest']['same']), 'A failed request is not kept as an answer');
-same([false, [$url($list), $url($local)]], check(), 'The check after a failed request asks again');
+same([false, [$url($list), $url($local)]], check(), 'The check after a failed request sends the GETs again');
 fresh($list);
 $GLOBALS['registry'][$local] .= ' ';
 same([false, [$url($list), $url($local)]], check(), 'Bytes that do not hash to the digest asked for are no manifest');
