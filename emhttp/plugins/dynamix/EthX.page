@@ -24,7 +24,7 @@ array_multisort($sort_ethX,$vlan_ethX);
 
 $cmd = 'Down';
 $more = true;
-if (strpos($locked,'bond')===0 || strpos($locked,'br')===0) {
+if (str_starts_with($locked, 'bond') || str_starts_with($locked, 'br')) {
   [$master_ethX,$root] = my_explode(' ',$locked);
   $reason = _('member of')." $master_ethX ("._('see interface')." $root)";
   $class = 'green-text';
