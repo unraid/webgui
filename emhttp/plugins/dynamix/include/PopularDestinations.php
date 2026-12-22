@@ -55,7 +55,7 @@ function updatePopularDestinations($targetPath) {
   
   // Block path traversal attempts
   if (strpos($targetPath, '..') !== false) {
-    exec('logger -t webGUI "Security: Blocked path traversal attempt in popular destinations: ' . escapeshellarg($targetPath) . '"');
+    exec('logger -t webGUI -- '.escapeshellarg('Security: Blocked path traversal attempt in popular destinations: '.$targetPath));
     return;
   }
   
