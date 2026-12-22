@@ -42,10 +42,6 @@ function command($path,$file) {
   $root = $root===false ? false : rtrim($root,'/').'/';
   return ($root!==false && is_string($file) && file_exists($file) && strncmp($file,$root,strlen($root))===0) ? "$run tail -f -n $rows ".escapeshellarg($file) : $wait;
 }
-function sed_escape($s) {
-  // escape sed replacement meta characters: &, # and \
-  return str_replace(['\\', '&', '#'], ['\\\\', '\\&', '\\#'], $s);
-}
 function terminal_param($name, $default=null) {
   if (!array_key_exists($name,$_GET)) return $default;
   return is_string($_GET[$name]) ? $_GET[$name] : false;
@@ -101,20 +97,15 @@ case 'ttyd':
     // Set script variables
     $unique_id = getmypid() . '_' . uniqid(); // prevent race condition with multiple terminals
     $exec = "/var/tmp/file.manager.terminal.$unique_id.sh";
-    $profile = "/tmp/file.manager.terminal.$unique_id.profile";
-    $escaped_path = str_replace("'", "'\\''", $real_path);
-    $sed_escaped = sed_escape($escaped_path);
-    
-    // Create startup script similar to ~/.bashrc
-    // Note: We can not use ~/.bashrc as it loads /etc/profile which does 'cd $HOME'
-    // Note: Script deletes itself before exec (bash has already loaded the script into memory)
+    // Quote the path once as a single Bash argument. Preserve filename bytes.
+    $directory = "'".str_replace("'", "'\\''", $real_path)."'";
+
     $script_content = <<<BASH
 #!/bin/bash
-# Modify /etc/profile to replace 'cd \$HOME' with our target path
-sed 's#^cd \$HOME#cd '\''$sed_escaped'\''#' /etc/profile > '$profile'
-source '$profile'
+source /etc/profile
 source /root/.bash_profile 2>/dev/null
-rm '$profile'
+# Select the directory after the login profiles finish.
+cd -- $directory || { rm -f '$exec'; exit 1; }
 # Delete this script and exec shell (bash has already loaded this into memory)
 { rm -f '$exec'; exec $user_shell --norc -i; }
 BASH;
