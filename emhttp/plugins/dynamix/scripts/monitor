@@ -335,8 +335,9 @@ function check_mount(&$disk,$text,$info) {
     // remember the disk, so another disk in the same slot is reported again
     $id = _var($disk,'id') ?: 'none';
     if ($id!=$last) {
-      $message = "The files on $text are not available. Do not format it if it held files, formatting erases them. A new disk needs to be formatted on the Main page before its first use.";
-      exec("$notify -l '/Main' -e ".escapeshellarg("Unraid $text file system")." -s ".escapeshellarg("Alert [$server] - $text is not mounted ($status)")." -d ".escapeshellarg("$info")." -m ".escapeshellarg($message)." -i \"alert\" 2>/dev/null");
+      // all in the description, the message field is not shown in the browser
+      $info .= ". The files on it are not available. Do not format it if it held files, formatting erases them. A new disk needs to be formatted on the Main page before its first use.";
+      exec("$notify -l '/Main' -e ".escapeshellarg("Unraid $text file system")." -s ".escapeshellarg("Alert [$server] - $text is not mounted ($status)")." -d ".escapeshellarg("$info")." -i \"alert\" 2>/dev/null");
       $saved[$item][$named] = $id;
     }
   } elseif ($status=='Mounted' && $last) {
