@@ -341,7 +341,7 @@ function check_mount(&$disk,$text,$info) {
       $saved[$item][$named] = $id;
     }
   } elseif ($status=='Mounted' && $last) {
-    exec("$notify -l '/Main' -e ".escapeshellarg("Unraid $text message")." -s ".escapeshellarg("Notice [$server] - $text is mounted")." -d ".escapeshellarg("$info")." 2>/dev/null");
+    exec("$notify -l '/Main' -e ".escapeshellarg("Unraid $text file system message")." -s ".escapeshellarg("Notice [$server] - $text is mounted")." -d ".escapeshellarg("$info")." 2>/dev/null");
     unset($saved[$item][$named]);
   }
 }
