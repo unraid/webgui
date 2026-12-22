@@ -490,7 +490,7 @@ while (true) {
       extract($data);
     } elseif ($json !== false && trim($json) !== '') {
       // Log JSON parse failure for debugging (non-empty file that failed to parse)
-      exec('logger -t file_manager "Warning: Failed to parse active job JSON: ' . escapeshellarg(substr($json, 0, 100)) . '"');
+      my_logger('Warning: Failed to parse active job JSON: '.substr($json, 0, 100), 'file_manager');
     }
   }
 

@@ -13,15 +13,21 @@
 <?
 $docroot ??= ($_SERVER['DOCUMENT_ROOT'] ?: '/usr/local/emhttp');
 
-$cmd  = $_POST['cmd'];
-$path = escapeshellarg($_POST['path']);
+$cmd = $_POST['cmd'] ?? null;
+$target = $_POST['path'] ?? null;
+if (!is_string($cmd) || !is_string($target) || $target === '' || $target[0] === '-' || str_contains($target, "\0")) {
+  http_response_code(400);
+  exit;
+}
+$path = escapeshellarg($target);
 
 function btrfs($data) {return "btrfs-$data";}
 function zfs($data) {return "zfs-".strtok($data,' ');}
 
 switch ($cmd) {
 case 'status':
-  exec("ps -C btrfs -o cmd=|awk '/$path\$/{print $2}'",$btrfs);
+  $awk = 'BEGIN { target = ENVIRON["UNRAID_STATUS_TARGET"] } substr($0, length($0)-length(target)+1) == target {print $2}';
+  exec('ps -C btrfs -o cmd=|env '.escapeshellarg('UNRAID_STATUS_TARGET='.$target).' awk '.escapeshellarg($awk),$btrfs);
   exec("/usr/sbin/zpool status $path|grep -Po '(scrub|resilver|expansion of \S+) in progress'",$zfs);
   echo implode(',',array_merge(array_map('btrfs',$btrfs),array_map('zfs',$zfs)));
   break;
@@ -44,8 +50,8 @@ default:
     case 'exfat-check':
     case 'reiserfs-check':
       $fs = explode('-',$cmd)[0];
-      [$dev,$id] = array_pad(explode(' ',trim($path,"'")),2,'');
-      passthru("$docroot/webGui/scripts/{$fs}_check status $dev $id", $retval);
+      [$dev,$id] = array_pad(explode(' ', $target, 3), 2, '');
+      passthru(escapeshellarg("$docroot/webGui/scripts/{$fs}_check").' status '.escapeshellarg($dev).' '.escapeshellarg($id), $retval);
       if ($retval != 9) echo "\0";
   }
 }

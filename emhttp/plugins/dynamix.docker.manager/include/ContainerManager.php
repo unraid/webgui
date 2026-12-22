@@ -16,7 +16,11 @@ $docroot ??= ($_SERVER['DOCUMENT_ROOT'] ?: '/usr/local/emhttp');
 require_once "$docroot/plugins/dynamix.docker.manager/include/DockerClient.php";
 
 $user_prefs = $dockerManPaths['user-prefs'];
-$action     = $_POST['action'];
+$action     = $_POST['action'] ?? null;
+if (!in_array($action,['start','stop','pause','unpause'],true)) {
+  http_response_code(400);
+  exit;
+}
 $status     = $action=='start' ? 'exited' : ($action=='unpause' ? 'paused' : 'running');
 $containers = DockerUtil::docker("ps -a --filter status='$status' --format='{{.Names}}'",true);
 $dockerClient = new DockerClient();
@@ -34,7 +38,7 @@ foreach ($containers as $ct) {
     if ($info[$key]['NetworkMode'] == "host" && $info[$key]['Cmd'] == "/opt/unraid/tailscale")
       continue;
   }
-  DockerUtil::docker("$action $ct >/dev/null");
+  DockerUtil::docker($action." ".escapeshellarg($ct)." >/dev/null");
   addRoute($ct);
 }
 ?>
