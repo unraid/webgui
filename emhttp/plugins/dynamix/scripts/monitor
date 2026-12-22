@@ -300,6 +300,51 @@ function check_smart(&$disk,$port,$text,$info) {
     }
   }
 }
+// an NVMe report has no numbered attributes for check_smart(), it lists named values instead
+function check_nvme(&$disk,$text,$info) {
+  global $notify,$saved,$server;
+  $name  = _var($disk,'name');
+  $named = no_tilde($name);
+  $item  = 'smart';
+  $data  = [];
+  foreach (@file("/var/local/emhttp/smart/$name",FILE_IGNORE_NEW_LINES) ?: [] as $line) {
+    if (preg_match('/^(Critical Warning|Media and Data Integrity Errors):\s+(\S+)/',$line,$match)) $data[$match[1]] = $match[2];
+  }
+  if (isset($data['Critical Warning'])) {
+    // meaning of the bits as given by smartctl, temperature (0x02) has its own notifications
+    $bits = [0x01=>'available spare has fallen below threshold',
+             0x04=>'NVM subsystem reliability has been degraded',
+             0x08=>'media has been placed in read only mode',
+             0x10=>'volatile memory backup device has failed',
+             0x20=>'persistent memory region has become read-only or unreliable'];
+    $warn = hexdec($data['Critical Warning']) & ~0x02;
+    $attr = "$named.critical";
+    $last = (int)($saved[$item][$attr] ?? 0);
+    if ($warn & ~$last) {
+      $reason = [];
+      foreach ($bits as $bit => $word) if ($warn & $bit) $reason[] = $word;
+      $reason = $reason ? implode(', ',$reason) : 'unknown critical warning';
+      exec("$notify -l '/Main' -e ".escapeshellarg("Unraid $text SMART health [critical]")." -s ".escapeshellarg("Alert [$server] - $text: $reason")." -d ".escapeshellarg("$info")." -i \"alert\" 2>/dev/null");
+    } elseif ($last && !$warn) {
+      exec("$notify -l '/Main' -e ".escapeshellarg("Unraid $text SMART message [critical]")." -s ".escapeshellarg("Notice [$server] - $text critical warning returned to normal value")." -d ".escapeshellarg("$info")." 2>/dev/null");
+    }
+    if ($warn) $saved[$item][$attr] = $warn; else unset($saved[$item][$attr]);
+  }
+  $count = str_replace([',','.'],'',$data['Media and Data Integrity Errors'] ?? '');
+  if (is_numeric($count)) {
+    $attr = "$named.media";
+    $last = $saved[$item][$attr] ?? 0;
+    // the count of a device never goes down, a lower count is another device
+    if ($count<$last) {
+      unset($saved[$item][$attr]);
+      $last = 0;
+    }
+    if ($count>$last*get_value($disk,'smLevel',1)) {
+      exec("$notify -l '/Main' -e ".escapeshellarg("Unraid $text SMART health [media]")." -s ".escapeshellarg("Warning [$server] - media and data integrity errors is $count")." -d ".escapeshellarg("$info")." -i \"warning\" 2>/dev/null");
+      $saved[$item][$attr] = $count;
+    }
+  }
+}
 function check_usage(&$disk,$used,$text,$info) {
   global $notify,$saved,$server,$display;
   if ($used == -1) return;
@@ -335,6 +380,7 @@ foreach ($disks as $disk) {
   check_temp($disk,$text,$info);
 // process disk SMART notifications
   check_smart($disk,port_name($disk['smDevice'] ?? $device),$text,$info);
+  check_nvme($disk,$text,$info);
 // process disk usage notifications
   check_usage($disk,_var($disk,'fsSize',0)>0?100-round(100*_var($disk,'fsFree',0)/$disk['fsSize']):-1,$text,$info);
 // process disk operation notifications
@@ -401,6 +447,7 @@ foreach ($devs as $dev) {
   check_temp($dev,$text,$info);
 // process disk SMART notifications
   check_smart($dev,$port,$text,$info);
+  check_nvme($dev,$text,$info);
 }
 
 // report array read errors
