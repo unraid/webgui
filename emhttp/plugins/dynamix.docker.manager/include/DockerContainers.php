@@ -93,7 +93,9 @@ foreach ($containers as $ct) {
   $registry = html_entity_decode($info['registry']??'');
   $donateLink = html_entity_decode($info['DonateLink']??'');
   $readme = html_entity_decode($info['ReadMe']??'');
-  $menu = sprintf("onclick=\"addDockerContainerContext('%s','%s','%s',%s,%s,%s,%s,%s,%s,'%s','%s','%s','%s','%s', '%s','%s')\"", addslashes($name), addslashes($ct['ImageId']), addslashes($template), $running, $paused, $updateStatus, $is_autostart, htmlspecialchars(json_encode((string)$webGui, JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'), htmlspecialchars(json_encode((string)$TSwebGui, JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES, 'UTF-8'), $shell, $id, addslashes($support), addslashes($project),addslashes($registry),addslashes($donateLink),addslashes($readme));
+  $menuArgs = [$name, $ct['ImageId'], $template, $running, $paused, $updateStatus, $is_autostart === 'true',
+    (string)$webGui, (string)$TSwebGui, $shell, $id, $support, $project, $registry, $donateLink, $readme];
+  $menu = 'onclick="'.htmlspecialchars('addDockerContainerContext(...'.json_encode($menuArgs, JSON_INVALID_UTF8_SUBSTITUTE).')', ENT_QUOTES, 'UTF-8').'"';
   $docker[] = "docker.push({name:'$name',id:'$id',state:$running,pause:$paused,update:$updateStatus});";
   $shape = $running ? ($paused ? 'pause' : 'play') : 'square';
   $status = $running ? ($paused ? 'paused' : 'started') : 'stopped';

@@ -3,7 +3,14 @@ function displayconsole(url) {
 }
 
 function displayWebUI(url) {
-  window.open(url, '_blank').focus();
+  try {
+    const destination = new URL(url, document.baseURI);
+    if (destination.protocol === 'http:' || destination.protocol === 'https:') {
+      window.open(destination.href, '_blank')?.focus();
+    }
+  } catch {
+    // Ignore malformed WebUI links.
+  }
 }
 
 function clampVMContextDropdownToViewport(id) {
@@ -129,7 +136,7 @@ function ajaxVMDispatchWebUI(params, spin){
       });
     } else {
       if (spin) setTimeout(spin+'()',500); else location=window.location.href;
-      setTimeout('displayWebUI("'+data.vmrcurl+'")',500) ;
+      setTimeout(() => displayWebUI(data.vmrcurl), 500);
     }
   },'json');
 }

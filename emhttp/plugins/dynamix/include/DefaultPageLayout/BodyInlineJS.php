@@ -322,8 +322,6 @@ $('body').on('click','a,.ca_href', function(e) {
   }
   if (href) {
     href = href.trim();
-    // Sanitize href to prevent XSS
-    href = href.replace(/[<>"]/g, '');
     if (href.match('https?://[^\.]*.(my)?unraid.net/') || href.startsWith('https://unraid.net/') || href == 'https://unraid.net' || href.startsWith('http://lime-technology.com')) {
       if (ca_href) window.open(href,target);
       return;
@@ -345,9 +343,11 @@ $('body').on('click','a,.ca_href', function(e) {
       if (domainsAllowed[dom.hostname]) return;
       e.preventDefault();
       $('.sweet-alert').removeClass('nchan'); // Prevent GUI issues if clicking external link from a changelog
+      var displayHref = href.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+        .replace(/</g, '&lt;').replace(/>/g, '&gt;');
       swal({
         title: "<?=_('External Link')?>",
-        text: "<span title='"+href+"'><?=_('Clicking OK will take you to a 3rd party website not associated with Lime Technology')?><br><br><b>"+href+"<br><br><input id='Link_Always_Allow' type='checkbox'></input><?=_('Always Allow')?> "+dom.hostname+"</span>",
+        text: "<span title='"+displayHref+"'><?=_('Clicking OK will take you to a 3rd party website not associated with Lime Technology')?><br><br><b>"+displayHref+"<br><br><input id='Link_Always_Allow' type='checkbox'></input><?=_('Always Allow')?> "+dom.hostname+"</span>",
         html: true,
         animation: 'none',
         type: 'warning',
