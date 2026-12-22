@@ -904,7 +904,7 @@ function setFloor(val) {
 	let size = parseInt(full * 0.1);
 
 	/* Parse the input string to get numeric bytes */
-	const parsedVal = parseDiskSize(val);
+	const parsedVal = parseDiskSize(val, full);
 
 	/* Check if parsedVal is a valid number and less than free */
 	if (parsedVal && parsedVal < free) {
@@ -933,8 +933,8 @@ function setFloor(val) {
 	return size.toString();
 }
 
-/* Converts human readable size strings to numeric bytes */
-function parseDiskSize(sizeStr) {
+/* Converts human readable size strings, or a percentage of fullSize, to numeric kilobytes */
+function parseDiskSize(sizeStr, fullSize) {
 	const units = {
 		B: 1 / 1000,
 		KB: 1,
@@ -950,6 +950,13 @@ function parseDiskSize(sizeStr) {
 	/* Check if the input is numeric only (assumed to be kilobytes). */
 	if (/^\d+$/.test(sizeStr)) {
 		return parseInt(sizeStr, 10);
+	}
+
+	/* A percentage is taken from fullSize, as on the pool settings page. */
+	const percent = sizeStr.match(/^\s*(\d+(?:[.,]\d+)?)\s*%\s*$/);
+	if (percent) {
+		const number = parseFloat(percent[1].replace(',', '.'));
+		return number > 0 && number <= 100 ? parseInt(fullSize * number / 100) : null;
 	}
 
 	/* Extract the numeric part and the unit. */
