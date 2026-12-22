@@ -88,7 +88,9 @@ if ($_POST['docker']) {
     $registry = html_entity_decode($info['registry']);
     $donateLink = html_entity_decode($info['DonateLink']);
     $readme = html_entity_decode($info['ReadMe']);
-    $menu = sprintf("onclick=\"addDockerContainerContext('%s','%s','%s',%s,%s,%s,%s,'%s','%s','%s','%s','%s','%s','%s','%s','%s')\"", addslashes($name), addslashes($ct['ImageId']), addslashes($template), $running, $paused, $updateStatus, $is_autostart, addslashes($webGui), addslashes($TSwebGui), $shell, $id, addslashes($support), addslashes($project), addslashes($registry), addslashes($donateLink), addslashes($readme));
+    $menuArgs = [$name, $ct['ImageId'], $template, $running, $paused, $updateStatus, $is_autostart === 'true',
+      (string)$webGui, (string)$TSwebGui, $shell, $id, $support, $project, $registry, $donateLink, $readme];
+    $menu = 'onclick="'.htmlspecialchars('addDockerContainerContext(...'.json_encode($menuArgs, JSON_INVALID_UTF8_SUBSTITUTE).')', ENT_QUOTES, 'UTF-8').'"';
     $shape = $running ? ($paused ? 'pause' : 'play') : 'square';
     $status = $running ? ($paused ? 'paused' : 'started') : 'stopped';
     $color = $status=='started' ? 'green-text' : ($status=='paused' ? 'orange-text' : 'red-text');
@@ -175,7 +177,9 @@ if ($_POST['vms']) {
           $srioverror = true;
       }
     }
-    $menu = sprintf("onclick=\"addVMContext('%s','%s','%s','%s','%s','%s','%s','%s','%s','%s','%s','%s','%s')\"", addslashes($vm), addslashes($uuid), addslashes($template), $state, addslashes($vmrcurl), strtoupper($vmrcprotocol), addslashes($log),addslashes($fstype), $vmrcconsole,false,addslashes(str_replace('"',"'",$WebUI)),$pcierror,$srioverror);
+    $vmMenuArgs = [$vm, $uuid, $template, (string)$state, $vmrcurl, strtoupper($vmrcprotocol), $log,
+      $fstype, (string)$vmrcconsole, '', $WebUI, (string)$pcierror, (string)$srioverror];
+    $menu = 'onclick="'.htmlspecialchars('addVMContext(...'.json_encode($vmMenuArgs, JSON_INVALID_UTF8_SUBSTITUTE).')', ENT_QUOTES, 'UTF-8').'"';
     $icon = $lv->domain_get_icon_url($res);
     switch ($state) {
     case 'running':
@@ -203,7 +207,9 @@ if ($_POST['vms']) {
     echo "<br><i class='fa fa-$shape $status $color'></i><span class='state'>"._($status)."</span></span></span>";
     if ($state == "running") {
       #Build VM Usage array.
-      $menuusage = sprintf("onclick=\"addVMContext('%s','%s','%s','%s','%s','%s','%s','%s','%s','%s','%s','%s','%s')\"", addslashes($vm), addslashes($uuid), addslashes($template), $state, addslashes($vmrcurl), strtoupper($vmrcprotocol), addslashes($log),addslashes($fstype), $vmrcconsole,true,addslashes(str_replace('"',"'",$WebUI)),$pcierror,$srioverror);
+      $vmMenuArgs = [$vm, $uuid, $template, (string)$state, $vmrcurl, strtoupper($vmrcprotocol), $log,
+        $fstype, (string)$vmrcconsole, '1', $WebUI, (string)$pcierror, (string)$srioverror];
+      $menuusage = 'onclick="'.htmlspecialchars('addVMContext(...'.json_encode($vmMenuArgs, JSON_INVALID_UTF8_SUBSTITUTE).')', ENT_QUOTES, 'UTF-8').'"';
       $vmusagehtml[] = "<span class='outer solid vmsuse $status'><span id='vmusage-$uuid' $menuusage class='hand'>$image</span><span class='inner'>$vm<br><i class='fa fa-$shape $status $color'></i><span class='state'>"._($status)."</span></span>";
       $vmusagehtml[] = "<br><br><span id='vmmetrics-gcpu-".$uuid."'>"._("Loading")."....</span>";
       $vmusagehtml[] = "<br><span id='vmmetrics-hcpu-".$uuid."'>"._("Loading")."....</span>";

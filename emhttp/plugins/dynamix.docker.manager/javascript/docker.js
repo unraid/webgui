@@ -1,11 +1,33 @@
 var eventURL = '/plugins/dynamix.docker.manager/include/Events.php';
 
+function dockerMenuUrl(value) {
+  if (typeof value !== 'string' || !value.trim() || value.trim() === '#') return '';
+  try {
+    const url = new URL(value, document.baseURI);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? value.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+function dockerMenuHref(value) {
+  return dockerMenuUrl(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
 function addDockerContainerContext(container, image, template, started, paused, update, autostart, webui, tswebui, shell, id, Support, Project, Registry, donateLink, ReadMe) {
+  webui = dockerMenuUrl(webui);
+  tswebui = dockerMenuUrl(tswebui);
+  Support = dockerMenuHref(Support);
+  Project = dockerMenuHref(Project);
+  Registry = dockerMenuHref(Registry);
+  donateLink = dockerMenuHref(donateLink);
+  ReadMe = dockerMenuHref(ReadMe);
   var opts = [];
   context.settings({right:false,above:false});
   if (started && !paused) {
-    if (webui !== '' && webui != '#') opts.push({text:_('WebUI'), icon:'fa-globe', action:function(e){e.preventDefault();window.open(webui,'_blank');}});
-    if (tswebui !== '' && tswebui != '#') opts.push({text:_('Tailscale WebUI'), icon:'fa-globe', action:function(e){e.preventDefault();window.open(tswebui,'_blank');}});
+    if (webui) opts.push({text:_('WebUI'), icon:'fa-globe', action:function(e){e.preventDefault();window.open(webui,'_blank');}});
+    if (tswebui) opts.push({text:_('Tailscale WebUI'), icon:'fa-globe', action:function(e){e.preventDefault();window.open(tswebui,'_blank');}});
     opts.push({text:_('Console'), icon:'fa-terminal', action:function(e){e.preventDefault(); openTerminal('docker',container,shell);}});
     opts.push({divider:true});
   }
