@@ -184,7 +184,7 @@ function updateAll() {
 }
 function rebuildAll() {
   var ct = [];
-  for (var i=0,d; d=docker[i]; i++) if (d.update==2) ct.push(encodeURIComponent(d.name));
+  for (var i=0,d; d=docker[i]; i++) if (d.update==2) ct.push(d.name);
   if (!ct.length) return;
   swal({
     title:_('Proceed?'),text:_('Rebuild the listed containers?'),type:'warning',html:true,showCancelButton:true,confirmButtonText:_('Proceed'),cancelButtonText:_('Cancel')

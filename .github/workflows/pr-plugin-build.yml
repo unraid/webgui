@@ -97,6 +97,7 @@ jobs:
         run: |
           set -euo pipefail
           # Build against the released runtime, not an older PR merge base.
+          # Stable and RC tags are eligible; a final release wins over its RCs.
           # The checked-out merge contains current base-branch code too; its
           # selected files must be installable on the release used for preview QA.
           case "$BASE_BRANCH" in
@@ -104,8 +105,23 @@ jobs:
             7.3)    release_line=7.3 ;;
             *) echo "Unsupported preview release branch: $BASE_BRANCH" >&2; exit 1 ;;
           esac
-          runtime_tag=$(git tag --merged "$(git rev-parse HEAD^1)" --sort=-version:refname | awk -v prefix="$release_line." '!found && index($0,prefix)==1 && substr($0,length(prefix)+1) ~ /^[0-9]+$/ {print; found=1}')
-          [ -n "$runtime_tag" ] || { echo "No stable preview runtime for $BASE_BRANCH" >&2; exit 1; }
+          runtime_tag=$(
+            git tag --merged "$(git rev-parse HEAD^1)" |
+              awk -v prefix="$release_line." '
+                index($0,prefix)==1 {
+                  version=substr($0,length(prefix)+1)
+                  if (version ~ /^[0-9]+$/) {
+                    printf "%d 1 0 0 %s\n",version,$0
+                  } else if (version ~ /^[0-9]+-rc\.[0-9]+(\.[0-9]+)?$/) {
+                    split(version,parts,/-rc\./)
+                    split(parts[2],rc,/\./)
+                    printf "%d 0 %d %d %s\n",parts[1],rc[1],rc[2],$0
+                  }
+                }' |
+              LC_ALL=C sort -k1,1nr -k2,2nr -k3,3nr -k4,4nr |
+              awk 'NR==1 {print $5}'
+          )
+          [ -n "$runtime_tag" ] || { echo "No stable or RC preview runtime for $BASE_BRANCH" >&2; exit 1; }
           BASE_SHA=$(git rev-parse "$runtime_tag^{commit}")
           echo "Preview runtime baseline: $runtime_tag ($BASE_SHA)"
           # Payload layout:
