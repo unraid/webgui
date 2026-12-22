@@ -105,7 +105,10 @@ case 'ttyd':
 source /etc/profile
 source /root/.bash_profile 2>/dev/null
 # Select the directory after the login profiles finish.
-cd -- $directory || { rm -f '$exec'; exit 1; }
+cd -- $directory || {
+  printf '%s\n' 'Selected directory is unavailable; starting in the home directory.' >&2
+  cd -- "\\$HOME" || cd -- / || { rm -f '$exec'; exit 1; }
+}
 # Delete this script and exec shell (bash has already loaded this into memory)
 { rm -f '$exec'; exec $user_shell --norc -i; }
 BASH;
