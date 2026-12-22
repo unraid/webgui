@@ -658,8 +658,25 @@ function makeConfig(opts) {
     value.prop("autocomplete","new-password");
     value.prop("type", "password");
   }
+  // A Variable with a #RRGGBB value gets a colour swatch next to its text box.
+  // The swatch has no name, so only the text box is submitted.
+  if (opts.Type == "Variable" && opts.Mask != "true" && /^#[0-9a-fA-F]{6}$/i.test(opts.Value || opts.Default)) {
+    value.addClass("dockerColorText");
+    var swatchVal = /^#[0-9a-fA-F]{6}$/i.test(opts.Value) ? opts.Value : opts.Default;
+    value.after("<input type='color' class='dockerColorSwatch' value='"+swatchVal+"' title='_(Pick a colour)_' aria-label='_(Pick a colour)_'>");
+  }
   return newConfig.prop('outerHTML');
 }
+
+// Keep a colour field's text box and its swatch in sync, both directions.
+$(document).on("input", ".dockerColorSwatch", function() {
+  var t = $(this).siblings("input.dockerColorText").first();
+  if (t.length) t.val(this.value).trigger("change");
+});
+$(document).on("input", "input.dockerColorText", function() {
+  if (/^#[0-9a-fA-F]{6}$/i.test(this.value))
+    $(this).siblings(".dockerColorSwatch").first().val(this.value);
+});
 
 function escapeDockerField(value) {
   return String(value ?? '').replace(/[&<>"']/g, function(character) {
@@ -759,7 +776,7 @@ function editConfigPopup(num,disabled) {
 
   // Load existing config info
   var config = $("#ConfigNum"+num);
-  config.find("input, select").each(function(){
+  config.find("input[name], select[name]").each(function(){
     var name = $(this).attr("name").replace("conf", "").replace("[]", "");
     popup.find("*[name='"+name+"']").val($(this).val());
   });
