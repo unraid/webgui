@@ -1,10 +1,18 @@
 <?php
 /**
- * Return the request path without query parameters for route checks.
+ * Normalize the request path before public route and filesystem checks.
  */
 function getRequestUriPath(): string {
-  $requestUri = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
-  return is_string($requestUri) ? $requestUri : '/';
+  $requestUri = $_SERVER['REQUEST_URI'] ?? '/';
+  if (!is_string($requestUri) || $requestUri === '' || $requestUri[0] !== '/') return '';
+
+  // REQUEST_URI is a request target, not a URL with an optional authority.
+  $path = substr($requestUri, 0, strcspn($requestUri, '?#'));
+  if (preg_match('/%(?![0-9a-fA-F]{2})/', $path)) return '';
+  $path = rawurldecode($path);
+  if (preg_match('/[\x00-\x1F\x7F]/', $path) || preg_match('#(?:^|/)\.{1,2}(?:/|$)#', $path)) return '';
+
+  return preg_replace('#/+#', '/', $path);
 }
 
 $consoleAuth = ($_SERVER['WEBGUI_CONSOLE_AUTH'] ?? '') === '1';
