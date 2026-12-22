@@ -952,10 +952,13 @@ function parseDiskSize(sizeStr, fullSize) {
 		return parseInt(sizeStr, 10);
 	}
 
+	/* The page shows sizes with a decimal comma when the number format uses one. */
+	sizeStr = sizeStr.replace(',', '.');
+
 	/* A percentage is taken from fullSize, as on the pool settings page. */
-	const percent = sizeStr.match(/^\s*(\d+(?:[.,]\d+)?)\s*%\s*$/);
+	const percent = sizeStr.match(/^\s*(\d+(?:\.\d+)?)\s*%\s*$/);
 	if (percent) {
-		const number = parseFloat(percent[1].replace(',', '.'));
+		const number = parseFloat(percent[1]);
 		return number > 0 && number <= 100 ? parseInt(fullSize * number / 100) : null;
 	}
 
