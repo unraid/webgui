@@ -1515,6 +1515,9 @@ files/directories you access via NFS this may or may not lead to out-of-memory c
 
 :nfs_server_max_protocol_help:
 Select the max NFS Protocol version you want your Unraid server to support.
+
+* *NFSv4* offers versions 4.2, 4.1 and 3. Version 4.0 is off after NFS restarts: a client that only speaks 4.0, such as Kodi 22 and older, should connect with version 3.
+* *NFSv3* offers version 3 only.
 :end
 
 :nfs_client_max_protocol_help:
