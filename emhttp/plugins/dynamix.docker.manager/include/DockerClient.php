@@ -967,7 +967,7 @@ class DockerClient {
 		$hint = '';
 		$ip   = '';
 		// "Bind for ::1:PORT failed" (held by a container), "bind host port [::1]:PORT/tcp" (held by a service of the host)
-		if (preg_match('/Bind for \S*:(\d+) failed/', $message, $port) || preg_match('/bind (?:host )?port (?:for )?(?:\[[^\]]*\]|[^\s:\[]*):(\d+)/', $message, $port)) {
+		if (preg_match('/Bind for \S*:(\d+) failed/', $message, $port) || preg_match('/bind (?:host )?port (?:for )?(?:\[[^\]]*\]|[^\s:\[]*):(\d+).*address already in use/', $message, $port)) {
 			$hint = sprintf(_('Another container or service already uses host port %s. Stop it or change the port in the settings of this container'), $port[1]);
 		} elseif (strpos($message, 'Address already in use') !== false) {
 			// Capital A: a taken IP address (a taken port says "address already in use"). Docker's message does not name the address: check each fixed IP of the container for a holder on that network,
