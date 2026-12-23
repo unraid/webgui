@@ -12,6 +12,12 @@
  */
 ?>
 <?
+function docker_env_option($name,$values) {
+  if (!is_array($values) || !$values) return '';
+  $values = array_map('strval',$values);
+  return '-e '.escapeshellarg($name.'='.implode(' ',$values)).' ';
+}
+
 function addRoute($ct) {
   // add static route(s) for remote WireGuard access
   [$pid,$net] = array_pad(explode(' ',exec("docker inspect --format='{{.State.Pid}} {{.NetworkSettings.Networks}}' $ct")),2,'');
@@ -264,8 +270,15 @@ function xmlToVar($xml) {
   if (isset($xml->Config)) {
     foreach ($xml->Config as $config) {
       $c = [];
-      $c['Value'] = strlen(xml_decode($config)) ? xml_decode($config) : xml_decode($config['Default']);
+      $isVariable = (string)$config['Type'] === 'Variable';
+      $value = xml_decode($config);
+      $default = xml_decode($config['Default']);
+      if (!strlen($value) && xml_decode($config['Type']) === 'Variable' && str_contains($default, '|')) {
+        $default = explode('|', $default)[0];
+      }
+      $c['Value'] = strlen($value) ? $value : $default;
       foreach ($config->attributes() as $key => $value) {
+        $literal = $isVariable && in_array($key, ['Default', 'Value'], true);
         $value = xml_decode($value);
         if ($key == 'Mode') {
           switch (xml_decode($config['Type'])) {
@@ -277,7 +290,9 @@ function xmlToVar($xml) {
             break;
           }
         }
-        $c[$key] = strip_tags(html_entity_decode($value));
+        $c[$key] = $literal
+          ? $value
+          : strip_tags(html_entity_decode($value));
       }
       $out['Config'][] = $c;
     }
@@ -380,7 +395,9 @@ function xmlToVar($xml) {
 }
 
 function xmlSecurity(&$template) {
-  foreach ($template as &$element) {
+  foreach ($template as $key => &$element) {
+    // Variable values and choices are literal text, encoded by the form.
+    if (($template['Type'] ?? '') === 'Variable' && in_array($key, ['Default', 'Value'], true)) continue;
     if (is_array($element)) {
       xmlSecurity($element);
     } else {
@@ -430,13 +447,13 @@ function xmlToCommand($xml, $create_paths=false) {
   $Labels        = [''];
   $Devices       = [''];
   // Bind Time
-  $Variables[]   = 'TZ="'.$var['timeZone'].'"';
+  $Variables[]   = escapeshellarg('TZ='.$var['timeZone']);
   // Add HOST_OS variable
   $Variables[]   = 'HOST_OS="Unraid"';
   // Add HOST_HOSTNAME variable
-  $Variables[]   = 'HOST_HOSTNAME="'.$var['NAME'].'"';
+  $Variables[]   = escapeshellarg('HOST_HOSTNAME='.$var['NAME']);
   // Add HOST_CONTAINERNAME variable
-  $Variables[]   = 'HOST_CONTAINERNAME="'.$xml['Name'].'"';
+  $Variables[]   = escapeshellarg('HOST_CONTAINERNAME='.$xml['Name']);
   // Docker labels for WebUI and Icon
   $Labels[]      = 'net.unraid.docker.managed=dockerman';
   if (strlen($xml['WebUI']))  $Labels[] = 'net.unraid.docker.webui='.escapeshellarg($xml['WebUI']);
@@ -572,7 +589,7 @@ function xmlToCommand($xml, $create_paths=false) {
   }
 
   $cmd = sprintf($docroot.'/plugins/dynamix.docker.manager/scripts/docker create %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s',
-         $cmdName, $TS_entrypoint, $cmdNetwork, $cmdMyIP, $cmdCPUset, $cmdMemory, $pid_limit, $cmdPrivileged, implode(' -e ', $Variables), $TS_hostname, $TS_exitnode, $TS_exitnode_ip, $TS_lan_access, $TS_routes, $TS_accept_routes, $TS_ssh, $TS_userspace_networking, $TS_serve_funnel, $TS_serve_port, $TS_serve_target, $TS_serve_local_path, $TS_serve_protocol, $TS_serve_protocol_port, $TS_serve_path, $TS_daemon_params, $TS_extra_params, $TS_state_dir, $TS_troubleshooting, $TS_postargs, implode(' -l ', $Labels), $TS_web_ui, $TS_hostname_label, implode(' -p ', $Ports), implode(' -v ', $Volumes), $TS_hook, $TS_cap, $TS_tundev, implode(' --device=', $Devices), $xml['ExtraParams'], escapeshellarg($xml['Repository']), $xml['PostArgs']);
+         $cmdName, $TS_entrypoint, $cmdNetwork, $cmdMyIP, $cmdCPUset, $cmdMemory, $pid_limit, $cmdPrivileged, implode(' -e ', $Variables), $TS_hostname, $TS_exitnode, $TS_exitnode_ip, $TS_lan_access, $TS_routes, $TS_accept_routes, $TS_ssh, $TS_userspace_networking, $TS_serve_funnel, $TS_serve_port, $TS_serve_target, $TS_serve_local_path, $TS_serve_protocol, $TS_serve_protocol_port, $TS_serve_path, $TS_daemon_params, $TS_extra_params, $TS_state_dir, $TS_troubleshooting, $TS_postargs, implode(' -l ', $Labels), $TS_web_ui, $TS_hostname_label, implode(' -p ', $Ports), implode(' -v ', $Volumes), $TS_hook, $TS_cap, $TS_tundev, implode(' --device=', $Devices), $xml['ExtraParams'], '-- '.escapeshellarg($xml['Repository']), $xml['PostArgs']);
   return [preg_replace('/\s\s+/', ' ', $cmd), $xml['Name'], $xml['Repository']];
 }
 
