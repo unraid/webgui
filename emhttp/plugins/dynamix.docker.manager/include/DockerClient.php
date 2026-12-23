@@ -15,6 +15,7 @@
 $docroot ??= ($_SERVER['DOCUMENT_ROOT'] ?: '/usr/local/emhttp');
 require_once "$docroot/webGui/include/Wrappers.php";
 require_once "$docroot/plugins/dynamix.docker.manager/include/Helpers.php";
+require_once "$docroot/plugins/dynamix.docker.manager/include/CpuIsolation.php";
 
 // add translations
 if (_var($_SERVER,'REQUEST_URI')!='docker' && substr(_var($_SERVER,'REQUEST_URI'),0,7)!='/Docker') {
@@ -84,6 +85,8 @@ class DockerTemplates {
 	public function download_url($url, $path='') {
 		$ch = curl_init();
 		curl_setopt($ch, CURLOPT_URL, $url);
+		curl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
+		curl_setopt($ch, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
 		curl_setopt($ch, CURLOPT_FRESH_CONNECT, true);
 		curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
 		curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 15);
@@ -430,11 +433,21 @@ class DockerTemplates {
 		return $info;
 	}
 
+	private function isSupportedIconUrl($url) {
+		if (!is_string($url) || trim($url) === '') return false;
+		$parts = parse_url(trim($url));
+		return is_array($parts)
+			&& !empty($parts['host'])
+			&& in_array(strtolower($parts['scheme'] ?? ''), ['http', 'https'], true)
+			&& !isset($parts['user']) && !isset($parts['pass']);
+	}
+
 	public function getIcon($Repository,$contName,$tmpIconUrl='') {
 		global $docroot, $dockerManPaths;
 		$imgUrl = $this->getTemplateValue($Repository, 'Icon','all',$contName);
 		if (!$imgUrl) $imgUrl = $tmpIconUrl;
 		if (!$imgUrl || trim($imgUrl) == "/plugins/dynamix.docker.manager/images/question.png") return '';
+		$imgUrl = trim($imgUrl);
 
 		$iconRAM = sprintf('%s/%s-%s.png', $dockerManPaths['images-ram'], $contName, 'icon');
 		$icon    = sprintf('%s/%s-%s.png', $dockerManPaths['images'], $contName, 'icon');
@@ -443,14 +456,20 @@ class DockerTemplates {
 		if (!is_dir(dirname($icon))) mkdir(dirname($icon), 0755, true);
 
 		if (!is_file($iconRAM)) {
-			if (!is_file($icon)) $this->download_url($imgUrl, $icon);
+			if (!is_file($icon)) {
+				if (!$this->isSupportedIconUrl($imgUrl)) {
+					my_logger("$contName: Unsupported icon URL");
+					return '';
+				}
+				$this->download_url($imgUrl, $icon);
+			}
 			@copy($icon, $iconRAM);
 		}
 		if (!is_file($icon) && is_file($iconRAM)) {
 			@copy($iconRAM,$icon);
 		}
 		if (!is_file($iconRAM)) {
-			my_logger("$contName: Could not download icon $imgUrl");
+			my_logger("$contName: Could not download icon");
 		}
 
 		return (is_file($iconRAM)) ? str_replace($docroot, '', $iconRAM) : '';
@@ -660,14 +679,15 @@ class DockerUpdate{
 		$updateStatus = DockerUtil::loadJSON($dockerManPaths['update-status']);
 		$images = $image ? [DockerUtil::ensureImageTag($image)] : array_map(function($ar){return $ar['Tags'][0]??'';}, $DockerClient->getDockerImages());
 		foreach ($images as $img) {
-			$localVersion = null;
-			if (!empty($updateStatus[$img]) && array_key_exists('local', $updateStatus[$img])) {
+			$remoteVersion = $this->getRemoteVersionV2($img);
+			// always re-inspect the local image: its digest changes whenever the image is replaced
+			// outside the docker manager (docker pull/recreate via CLI or API), and a cached digest
+			// would keep reporting a stale update status forever
+			$localVersion = $this->inspectLocalVersion($img, $remoteVersion);
+			if ($localVersion === null && !empty($updateStatus[$img]) && array_key_exists('local', $updateStatus[$img])) {
+				// image has no repo digest (e.g. built locally), keep the last known value
 				$localVersion = $updateStatus[$img]['local'];
 			}
-			if ($localVersion === null) {
-				$localVersion = $this->inspectLocalVersion($img);
-			}
-			$remoteVersion = $this->getRemoteVersionV2($img);
 			$status = ($localVersion && $remoteVersion) ? (($remoteVersion == $localVersion) ? 'true' : 'false') : 'undef';
 			$updateStatus[$img] = ['local' => $localVersion, 'remote' => $remoteVersion, 'status' => $status];
 			//$this->debug("Update status: Image='$img', Local='$localVersion', Remote='$remoteVersion', Status='$status'");
@@ -675,16 +695,24 @@ class DockerUpdate{
 		DockerUtil::saveJSON($dockerManPaths['update-status'], $updateStatus);
 	}
 
-	public function inspectLocalVersion($image) {
+	public function inspectLocalVersion($image, $remote=null) {
 		$DockerClient = new DockerClient();
 		$inspect      = $DockerClient->getDockerJSON('/images/'.$image.'/json');
 		if (empty($inspect['RepoDigests'])) return null;
 
-		$repoDigest = $inspect['RepoDigests'][array_key_last($inspect['RepoDigests'])];
-		$shaPos = strpos($repoDigest, '@sha256:');
-		if ($shaPos === false) return null;
+		$digests = [];
+		foreach ($inspect['RepoDigests'] as $repoDigest) {
+			$shaPos = strpos($repoDigest, '@sha256:');
+			if ($shaPos !== false) $digests[] = substr($repoDigest, $shaPos + 1);
+		}
+		if (!$digests) return null;
 
-		return substr($repoDigest, $shaPos + 1);
+		// one image can carry several digests for the same repo (a multiarch tag that got re-pushed
+		// keeps the older manifest list too), and the tag does not always point at the newest entry.
+		// If the digest the tag currently resolves to is among them, this image is that tag.
+		if ($remote !== null && in_array($remote, $digests, true)) return $remote;
+
+		return end($digests);
 	}
 
 	public function setUpdateStatus($image, $version) {
@@ -903,7 +931,14 @@ class DockerClient {
 		return $this->getDockerJSON("/containers/$id/json");
 	}
 
+	private function prepareContainerCpuIsolation($id) {
+		global $docroot;
+		exec(escapeshellarg("$docroot/plugins/dynamix.docker.manager/scripts/docker-cpu-isolation").' prepare '.escapeshellarg($id).' 2>&1', $output, $status);
+		return $status === 0;
+	}
+
 	public function startContainer($id) {
+		if (!$this->prepareContainerCpuIsolation($id)) return _('Could not apply CPU isolation');
 		$this->getDockerJSON("/containers/$id/start", 'POST', $code);
 		$this->flushCache($this::$containersCache);
 		addRoute($id); // add route for remote WireGuard access
@@ -930,6 +965,7 @@ class DockerClient {
 	}
 
 	public function restartContainer($id) {
+		if (!$this->prepareContainerCpuIsolation($id)) return _('Could not apply CPU isolation');
 		$this->getDockerJSON("/containers/$id/restart", 'POST', $code);
 		$this->flushCache($this::$containersCache);
 		addRoute($id); // add route for remote WireGuard access
@@ -1083,7 +1119,7 @@ class DockerClient {
 				$c['ComposeProject'] = $info['Config']['Labels']['com.docker.compose.project'];
 			}
 			[$net, $id]       = array_pad(explode(':',$c['NetworkMode']),2,'');
-			$c['CPUset']      = $info['HostConfig']['CpusetCpus'];
+			$c['CPUset']      = docker_cpu_isolation_user_pin($info, docker_cpu_isolation_read_record($info));
 			$c['BaseImage']   = $ct['Labels']['BASEIMAGE'] ?? false;
 			$c['Icon']        = $info['Config']['Labels']['net.unraid.docker.icon'] ?? false;
 			$c['Url']         = $info['Config']['Labels']['net.unraid.docker.webui'] ?? false;

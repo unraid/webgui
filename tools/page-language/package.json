@@ -1,0 +1,68 @@
+{
+  "name": "unraid-page-language",
+  "displayName": "Unraid Page Language",
+  "description": "Language server and editor support for Unraid .page templates",
+  "publisher": "unraid",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "vscode": "^1.101.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": ["onLanguage:php", "onLanguage:unraid-page"],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": false }
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "unraid-page",
+        "aliases": ["Unraid Page"],
+        "extensions": [".page", ".page-"]
+      }
+    ],
+    "grammars": [
+      {
+        "language": "unraid-page",
+        "scopeName": "text.unraid-page",
+        "path": "./page.tmLanguage.json"
+      }
+    ],
+    "configuration": {
+      "title": "Unraid Page Language",
+      "properties": {
+        "unraidPage.phpPath": {
+          "type": "string",
+          "default": "php",
+          "scope": "machine",
+          "description": "PHP CLI executable used to parse page templates."
+        },
+        "unraidPage.rectorPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Absolute path to the local Rector executable. Leave empty to disable embedded PHP fixes."
+        },
+        "unraidPage.phpFormatterPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Absolute path to the local PHP CS Fixer executable. Leave empty to format JavaScript only."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node --test *.test.js",
+    "test:corpus": "node --test corpus.cjs",
+    "pages": "node pages.js"
+  },
+  "dependencies": {
+    "eslint": "10.17.0",
+    "parse5": "7.3.0",
+    "prettier": "3.10.3",
+    "vscode-languageclient": "9.0.1",
+    "vscode-languageserver": "9.0.1",
+    "vscode-languageserver-textdocument": "1.0.12"
+  }
+}

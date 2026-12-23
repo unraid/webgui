@@ -540,9 +540,12 @@ function addToID(id, m) {
     }
   }
 }
+
+// Keep the WebGUI text size when progress runs in its own document.
+if (window.frameElement?.id === 'dockerInstallProgress') {
+  document.documentElement.style.fontSize = window.parent.getComputedStyle(window.parent.document.documentElement).fontSize;
+}
 </script>
 </head>
 <body>
 <div id="content"><p class="logLine" id="logBody"></p></div>
-</body>
-</html>

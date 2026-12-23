@@ -1300,10 +1300,12 @@ function stopUpload(file,error,errorType,uploadId,filePath) {
   dfm.running = false;
   loadList();
   if (error) {
-    var message = "_(File is removed)_";
+    var message = "_(The upload did not finish.)_";
     if (errorType === 'timeout') message += "<br><br>_(Upload timed out. Please check your network connection and try again.)_";
     else if (errorType === 'network') message += "<br><br>_(Network error occurred. Please check your connection and try again.)_";
     else if (errorType === 'read') message += "<br><br>_(Failed to read file. The file may have been removed or is inaccessible.)_";
+    else if (errorType === 'target') message = "_(The file was not uploaded because its filename or destination is not supported.)_" + '<br><br>' + escapeHtml(file) + "<br><br>_(The remaining files in this batch were not uploaded.)_";
+    else if (errorType === 'changed') message = "_(The upload did not finish because its destination changed.)_" + '<br><br>' + escapeHtml(file) + "<br><br>_(The remaining files in this batch were not uploaded.)_";
     else if (errorType && errorType.indexOf('http') === 0) message += "<br><br>_(HTTP error: )_" + errorType.substring(5);
     setTimeout(function(){swal({title:"_(Upload Error)_",text:message,html:true,confirmButtonText:"_(Ok)_"});},200);
   }
@@ -1354,7 +1356,7 @@ function uploadFile(files,index,start,time,prefetchedBuffer,uploadId) {
     try { result = JSON.parse(reply || '{}'); } catch (e) { result = {}; }
     if (!result.uploadId || result.error || reply.indexOf('error') === 0) {
       console.error('Upload error:', reply);
-      stopUpload(file.name,true,null,uploadId,filePath);
+      stopUpload(file.name,true,reply === 'error:target' ? 'target' : reply === 'error:changed' ? 'changed' : null,uploadId,filePath);
       return;
     }
     uploadId = result.uploadId;
