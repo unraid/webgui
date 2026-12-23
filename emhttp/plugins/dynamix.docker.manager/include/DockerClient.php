@@ -966,10 +966,14 @@ class DockerClient {
 		}
 		$hint = '';
 		$ip   = '';
-		// "Bind for ::1:PORT failed" (held by a container), "bind host port [::1]:PORT/tcp" (held by a service of the host)
-		if (preg_match('/Bind for \S*:(\d+) failed/', $message, $port) || preg_match('/bind (?:host )?port (?:for )?(?:\[[^\]]*\]|[^\s:\[]*):(\d+).*address already in use/', $message, $port)) {
+		// Each hint matches Docker's own text from its start: the message can also quote a path or name of the container,
+		// which may hold any words. Newer Docker versions put a prefix before networking errors.
+		$pre = '^(?:failed to set up container networking: )?';
+		$ext = $pre.'driver failed programming external connectivity on endpoint \S+ \(\w+\): ';
+		// "Bind for ::1:PORT failed" (held by a container), "failed to bind host port [::1]:PORT/tcp" (held by a service of the host)
+		if (preg_match("/{$ext}Bind for \S+:(\d+) failed: port is already allocated/", $message, $port) || preg_match("/{$ext}failed to bind (?:host )?port (?:for )?(?:\[[^\]]*\]|[^\s:\[]*):(\d+)\S*: address already in use/", $message, $port)) {
 			$hint = sprintf(_('Another container or service already uses host port %s. Stop it or change the port in the settings of this container'), $port[1]);
-		} elseif (strpos($message, 'Address already in use') !== false) {
+		} elseif (preg_match("/{$pre}Address already in use$/", $message)) {
 			// Capital A: a taken IP address (a taken port says "address already in use"). Docker's message does not name the address: check each fixed IP of the container for a holder on that network,
 			// and name an address only when another container is found to hold it
 			$holder = '';
@@ -984,11 +988,11 @@ class DockerClient {
 			}
 			if ($holder) $hint = sprintf(_('Container %s already uses IP address %s. Stop it or give this container a different IP address in its settings'), $holder, $ip);
 			else $hint = _('A fixed IP address of this container is already in use. Check the network settings of this container');
-		} elseif (stripos($message, 'custom device') !== false) {
+		} elseif (preg_match('/^error gathering device information while adding custom device "/', $message)) {
 			$hint = _('Check that the device exists, or remove it from the settings of this container');
-		} elseif (stripos($message, 'bind source path does not exist') !== false || stripos($message, 'invalid mount config') !== false) {
+		} elseif (preg_match('/^invalid mount config for type "bind": bind source path does not exist: /', $message)) {
 			$hint = _('Check that the path exists, or correct it in the settings of this container');
-		} elseif (preg_match('/network \S+ not found/', $message)) {
+		} elseif (preg_match("/{$pre}network .+ not found$/", $message)) {
 			$hint = _('Check that the network exists, or select another network in the settings of this container');
 		}
 		$text = htmlspecialchars($message);
