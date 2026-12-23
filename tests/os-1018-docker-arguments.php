@@ -21,7 +21,7 @@ assertContainsText(
   'Docker create arguments must not add a second layer of literal quotes.'
 );
 assertContainsText(
-  'docker rm " . escapeshellarg($Name)',
+  'docker rm " . escapeshellarg($tsId)',
   $source,
   'Docker remove arguments must not add a second layer of literal quotes.'
 );
