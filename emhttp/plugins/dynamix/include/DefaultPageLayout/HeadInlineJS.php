@@ -95,7 +95,9 @@ function refresh(top) {
   }
 }
 
-function initab(page) { // @todo remove in the future
+function initab(page, event) { // @todo remove in the future
+  // ctrl/cmd/shift/middle-click means "open in a new tab/window", so let the browser handle it
+  if (event && (event.ctrlKey || event.metaKey || event.shiftKey || event.button > 0)) return;
   $.removeCookie('one');
   $.removeCookie('tab');
   if (page != null) location.replace(page);
