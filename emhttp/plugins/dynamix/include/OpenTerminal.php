@@ -144,9 +144,10 @@ case 'disklog':
   if (!terminal_identifier($name)) terminal_abort();
   $sock = "/var/tmp/webgui-terminal-$name.sock";
   $ata  = exec("ls -n ".escapeshellarg("/sys/block/$name")."|grep -Pom1 'ata\\d+'");
-  // this disk and its partitions only: sda and sda1, not sdaa; nvme0n1 and nvme0n1p1, not nvme0n10
-  $dev  = $name.(ctype_digit(substr($name,-1)) ? '(?!\d)' : '(?![A-Za-z])');
+  // this disk and its partitions only: vda and vda1, not vdaa or xvda; mmcblk0 and mmcblk0p1, not mmcblk0boot0
+  $dev  = $name.(ctype_digit(substr($name,-1)) ? '(p\d+)?' : '\d*').'(?![A-Za-z0-9])';
   if ($ata) $dev .= '|'.$ata.'[.:]';
+  $dev  = "(?<![A-Za-z0-9])($dev)";
   // the log pattern stays quoted: run_cmd expands it itself and reads the logs oldest first
   $exec = wait($name,"grep -P ".escapeshellarg($dev)." '/var/log/syslog*'");
   exec("ttyd-exec -s9 -om1 -i ".escapeshellarg($sock)." ".escapeshellarg($exec));
