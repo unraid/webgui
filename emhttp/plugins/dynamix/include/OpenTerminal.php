@@ -142,10 +142,11 @@ case 'disklog':
   // read disk log info (main page)
   $name = terminal_param('name');
   if (!terminal_identifier($name)) terminal_abort();
-  $sock = "/var/tmp/$name.sock";
+  $sock = "/var/tmp/webgui-terminal-$name.sock";
   $ata  = exec("ls -n ".escapeshellarg("/sys/block/$name")."|grep -Pom1 'ata\\d+'");
   $dev  = $ata ? $name.'|'.$ata.'[.:]' : $name;
-  $exec = wait($name,"grep -P ".escapeshellarg($dev)." /var/log/syslog*");
+  // the log pattern stays quoted: run_cmd expands it itself and reads the logs oldest first
+  $exec = wait($name,"grep -P ".escapeshellarg($dev)." '/var/log/syslog*'");
   exec("ttyd-exec -s9 -om1 -i ".escapeshellarg($sock)." ".escapeshellarg($exec));
   break;
 case 'log':
@@ -155,7 +156,7 @@ case 'log':
   $more = terminal_param('more');
   $file = terminal_log_file($path,$more);
   if (!terminal_log_identifier($name) || $file===false) terminal_abort();
-  $sock = "/var/tmp/$name.sock";
+  $sock = "/var/tmp/webgui-terminal-$name.sock";
   exec("ttyd-exec -s9 -om1 -i ".escapeshellarg($sock)." ".command($path,$file));
   break;
 case 'docker':
@@ -166,7 +167,7 @@ case 'docker':
   if (!terminal_identifier($name) || ($more!=='.log' && !terminal_shell($more))) terminal_abort();
   if ($more=='.log') {
     // read docker container log
-    $sock = "/var/tmp/$name.log.sock";
+    $sock = "/var/tmp/webgui-terminal-$name.log.sock";
     if (empty(exec("docker ps --filter=name=".escapeshellarg($name)." --format={{.Names}}")))
       $docker = escapeshellarg(wait($name,"docker logs -n $rows ".escapeshellarg($name))); // container stopped
     else
@@ -174,7 +175,7 @@ case 'docker':
     exec("ttyd-exec -s9 -om1 -i ".escapeshellarg($sock)." $docker");
   } else {
     // docker console command
-    $sock = "/var/tmp/$name.sock";
+    $sock = "/var/tmp/webgui-terminal-$name.sock";
     exec("ttyd-exec -s9 -om1 -i ".escapeshellarg($sock)." docker exec -it ".escapeshellarg($name)." ".escapeshellarg($more));
   }
   break;
@@ -182,7 +183,7 @@ case 'lxc':
   $name = terminal_param('name');
   $more = terminal_param('more');
   if (!terminal_identifier($name) || $more===false || ($more!==null && $more!=='' && !terminal_shell($more))) terminal_abort();
-  $sock = "/var/tmp/$name.sock";
+  $sock = "/var/tmp/webgui-terminal-$name.sock";
   $shell = ($more===null || $more==='') ? '' : ' '.escapeshellarg($more);
   exec("ttyd-exec -s9 -om1 -i ".escapeshellarg($sock)." lxc-attach ".escapeshellarg($name).$shell);
   break;

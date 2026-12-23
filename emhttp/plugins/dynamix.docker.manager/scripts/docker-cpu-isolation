@@ -1,0 +1,55 @@
+#!/usr/bin/php
+<?php
+require __DIR__.'/../include/CpuIsolation.php';
+
+$policy = docker_cpu_isolation_read_policy();
+if (($argv[1] ?? '') === 'default') {
+  if ($policy === null) {
+    fwrite(STDERR, "Cannot determine non-isolated online CPUs\n");
+    exit(1);
+  }
+  if ($policy['isolated']) echo $policy['default'];
+  exit(0);
+}
+$all = ($argv[1] ?? '') === 'prepare-all';
+if (!$all && (($argv[1] ?? '') !== 'prepare' || empty($argv[2]))) exit(1);
+
+$dir = DOCKER_CPU_ISOLATION_STATE;
+if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) exit(1);
+$lock = @fopen("$dir/.lock", 'c');
+if (!$lock || !flock($lock, LOCK_EX)) exit(1);
+
+if ($all) {
+  exec('/usr/bin/docker ps -aq --no-trunc --filter label=net.unraid.docker.managed=dockerman', $ids, $status);
+  if ($status !== 0) exit(1);
+} else {
+  $ids = [$argv[2]];
+}
+$success = true;
+foreach ($ids as $id) {
+  $output = [];
+  exec('/usr/bin/docker inspect --type container -- '.escapeshellarg($id), $output, $status);
+  $info = json_decode(implode("\n", $output), true)[0] ?? null;
+  if ($status !== 0 || !is_array($info)) {
+    $success = false;
+    continue;
+  }
+  $ok = docker_cpu_isolation_reconcile($info, $policy, function($id, $mask) {
+    exec('/usr/bin/docker update --cpuset-cpus='.escapeshellarg($mask).' '.escapeshellarg($id), $output, $status);
+    return $status === 0;
+  });
+  if (!$ok) {
+    fwrite(STDERR, "Could not apply CPU isolation for ".$info['Id']."\n");
+    $success = false;
+  }
+}
+// Records belong to exact container IDs, not reusable names. Prune records for
+// removed containers after an authoritative full listing.
+if ($all && $success) {
+  foreach (glob("$dir/*.json") ?: [] as $path) {
+    $id = basename($path, '.json');
+    if (preg_match('/^[a-f0-9]{64}$/D', $id) && !in_array($id, $ids, true)) @unlink($path);
+  }
+}
+fclose($lock);
+exit($success ? 0 : 1);
