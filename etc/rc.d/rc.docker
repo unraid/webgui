@@ -28,6 +28,8 @@ DOCKER_ROOT="/var/lib/docker"
 DOCKER_CFG="/boot/config/docker.cfg"
 DOCKER_CPU_ISOLATION="/usr/local/emhttp/plugins/dynamix.docker.manager/scripts/docker-cpu-isolation"
 DOCKER_CPU_ISOLATION_READY=no
+DOCKER_NETDEP="/usr/local/emhttp/plugins/dynamix.docker.manager/scripts/network_dependents"
+DOCKER_NETDEP_RUN="/var/run/dockerman-netdep"
 DOCKER_TIMEOUT=$(awk -F'"' '/^DOCKER_TIMEOUT=/{print $2}' $DOCKER_CFG 2>/dev/null)
 
 # network file references
@@ -790,6 +792,26 @@ docker_container_stop(){
   log "Unraid managed containers stopped."
 }
 
+# watch for containers that lose their network because the container that provides it restarts
+docker_netdep_start(){
+  [[ -x $DOCKER_NETDEP ]] && docker_running || return 0
+  # a single command, so no copy of this script stays behind: the Docker page shows "starting up" while rc.docker runs
+  nohup $DOCKER_NETDEP </dev/null &>/dev/null &
+}
+
+docker_netdep_stop(){
+  [[ -e $DOCKER_NETDEP_RUN.pid ]] || return 0
+  (
+    # let the restart of a container finish, so it is not started behind the back of the stop that follows
+    flock -w $((${DOCKER_TIMEOUT:-10}+20)) 9
+    # the PID is only valid while its process holds the lock on the file
+    if ! flock -n 8; then
+      kill "$(<$DOCKER_NETDEP_RUN.pid)"
+      flock -w 5 8 || log "$(basename $DOCKER_NETDEP) did not stop"
+    fi
+  ) 8<$DOCKER_NETDEP_RUN.pid 9>>$DOCKER_NETDEP_RUN.lock
+}
+
 docker_service_start(){
   log "Starting $DAEMON..."
   local REPLY
@@ -884,9 +906,11 @@ case "$1" in
   docker_read_options
   docker_service_start
   docker_network_start || exit $?
+  docker_netdep_start
   docker_container_start &>/dev/null &
   ;;
 'stop')
+  docker_netdep_stop
   docker_container_stop
   docker_network_stop
   NETWORK_STATUS=$?
@@ -894,10 +918,12 @@ case "$1" in
   [[ $NETWORK_STATUS == 0 ]] || exit "$NETWORK_STATUS"
   ;;
 'force_stop')
+  docker_netdep_stop
   docker_container_stop
   docker_service_stop
   ;;
 'restart')
+  docker_netdep_stop
   docker_container_stop
   docker_network_stop
   NETWORK_STATUS=$?
@@ -907,6 +933,7 @@ case "$1" in
   docker_read_options
   docker_service_start
   docker_network_start || exit $?
+  docker_netdep_start
   docker_container_start &>/dev/null &
   ;;
 'status')

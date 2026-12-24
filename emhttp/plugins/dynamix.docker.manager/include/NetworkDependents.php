@@ -82,7 +82,7 @@ class NetworkDependents {
 	}
 
 	// Same lock file as the rebuild of dependents after their parent was recreated: one of the two at a time.
-	private static function lock() {
+	public static function lock() {
 		$lock = fopen('/var/run/dockerman-netdep.lock','ce');
 		if ($lock) flock($lock,LOCK_EX);
 		return $lock;
@@ -90,7 +90,7 @@ class NetworkDependents {
 
 	// Details of a container: false when it does not exist, null when Docker did not answer or answered with an error.
 	// The last two are not the same: a container that Docker says nothing about can still need its network back.
-	private static function inspect(DockerClient $client, $id) {
+	public static function inspect(DockerClient $client, $id) {
 		$info = $client->getDockerJSON("/containers/$id/json",'GET',$code);
 		if ($code === true && !empty($info['Id'])) return $info;
 		return $code === 'No such container' ? false : null;
@@ -138,9 +138,11 @@ class NetworkDependents {
 	}
 
 	// Restart the running containers that lost the network of $parent, one after another, so each joins the new one.
-	// $parent is a full ID. $ready($summary) decides just before each restart whether the parent can take them.
+	// $parent is a full ID. $ready($summary of the parent, $id of the dependent, $summary of the dependent) decides just before
+	// each restart whether it is the time for it; when not, the others are left too.
 	// With $chain also those that use the network of a restarted dependent.
-	// Returns [ID => ['Name', 'Error' => why it was not reconnected, empty when it was]].
+	// Returns [ID => ['Name', 'Error' => why it was not reconnected, empty when it was, 'Started' => whether Docker started it,
+	// 'FinishedAt' => when it stopped, empty when not known]].
 	// $unknown becomes true when Docker did not say which containers there are, so some can be left without a network.
 	public static function restart($client, $parent, $ready, $chain=true, &$unknown=false) {
 		$result = [];
@@ -156,7 +158,7 @@ class NetworkDependents {
 			$todo = array_diff_key(static::waiting($parent,$list),$tried);
 			if (!$todo) break;
 			$id   = array_key_first($todo);
-			if (!$ready($list[$parent])) break;
+			if (!$ready($list[$parent],$id,$list[$id])) break;
 			$name = $todo[$id];
 			$tried[$id] = true;
 			my_logger("restarting $name: {$list[$parent]['Name']}, whose network it uses, restarted and left it without a network",'docker');
@@ -173,7 +175,7 @@ class NetworkDependents {
 				$error = is_string($code) ? $code : 'not restarted';
 			}
 			if ($error) my_logger("$name was not reconnected: $error",'docker');
-			$result[$id] = ['Name' => $name, 'Error' => $error];
+			$result[$id] = ['Name' => $name, 'Error' => $error, 'Started' => $code === true, 'FinishedAt' => $info['State']['FinishedAt'] ?? ''];
 			unset($lock);
 			if ($chain && !$error) $result += static::restart($client,$id,$ready,true,$unknown);
 		}
@@ -181,7 +183,7 @@ class NetworkDependents {
 	}
 
 	// Seconds a container gets to stop: its own value (docker run --stop-timeout), otherwise the one of the Docker settings
-	private static function stopTimeout($ct) {
+	public static function stopTimeout($ct) {
 		global $dockercfg;
 		$default = _var($dockercfg,'DOCKER_TIMEOUT');
 		return $ct['StopTimeout'] ?? (is_numeric($default) ? (int)$default : 10);

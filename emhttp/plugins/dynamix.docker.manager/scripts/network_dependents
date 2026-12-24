@@ -1,0 +1,356 @@
+#!/usr/bin/php -q
+<?PHP
+/* Copyright 2005-2025, Lime Technology
+ * Copyright 2012-2025, Bergware International.
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License version 2,
+ * as published by the Free Software Foundation.
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ */
+?>
+<?
+// Restart the containers that lost their network because the container that provides it restarted: by its restart policy,
+// with "docker restart", or by any other program. Started and stopped by rc.docker together with the Docker service.
+//
+// It waits for events from Docker, so it uses no CPU time while no container starts. See NetworkDependents.php.
+$docroot ??= ($_SERVER['DOCUMENT_ROOT'] ?: '/usr/local/emhttp');
+require_once "$docroot/plugins/dynamix.docker.manager/include/DockerClient.php";
+
+const PIDFILE = '/var/run/dockerman-netdep.pid';
+// Seconds a parent must stay up before its dependents are restarted. Every round makes the next one wait longer, so a
+// parent that keeps restarting does not take its dependents along each time.
+const STAY_UP = [10,20,40,80,160];
+// After the rounds above, and also the time after which a parent counts as stable again
+const STABLE  = 1800;
+// Starts, each within STABLE seconds of the one before, after which one notification is sent
+const NOTIFY  = 6;
+// In place of the ID of a parent: look at all containers
+const ALL     = 'all';
+
+chdir('/');
+// rc.docker reads the PID from this file and trusts it only while the file is locked
+$pidfile = fopen(PIDFILE,'ce');
+if (!$pidfile || !flock($pidfile,LOCK_EX|LOCK_NB)) exit(0);
+ftruncate($pidfile,0);
+fwrite($pidfile,(string)getmypid());
+fflush($pidfile);
+
+$client = new DockerClient();
+$seen   = []; // parent ID => what happened to it, see seen()
+$due    = []; // parent ID => time to look at its dependents
+$own    = []; // dependents restarted here, their next start is not a sign of trouble
+$left   = []; // dependent ID => [parent ID, FinishedAt], stopped here and not running since then, until the user acts on it
+$stopping = []; // container ID => time, someone sent it a signal, so it is probably being stopped; until its next start
+$events = null; // connection to Docker, and what was read from it but not handled yet
+$buffer = '';
+$silent = false; // the user was told that Docker does not answer
+
+function now() {
+	return hrtime(true)/1e9;
+}
+
+function seen($id) {
+	global $seen;
+	return $seen[$id] ??= ['starts' => 0, 'rounds' => 0, 'last' => now(), 'notified' => false, 'tries' => 0, 'told' => false];
+}
+
+function stayUp($id) {
+	return STAY_UP[seen($id)['rounds']] ?? STABLE;
+}
+
+// Look at the dependents of a parent once it has been up long enough
+function plan($id) {
+	global $due;
+	$due[$id] = max(now(),seen($id)['last']+stayUp($id));
+}
+
+function started($id) {
+	global $seen, $own;
+	if (now()-seen($id)['last'] >= STABLE) unset($seen[$id]);
+	seen($id);
+	$seen[$id]['last'] = now();
+	$seen[$id]['tries'] = 0;
+	if (isset($own[$id])) unset($own[$id]); else $seen[$id]['starts']++;
+	plan($id);
+	if ($seen[$id]['starts'] >= NOTIFY && !$seen[$id]['notified']) notify($id);
+}
+
+function notify($id) {
+	global $client, $docroot, $seen;
+	$list = NetworkDependents::load($client);
+	$names = [];
+	// Docker did not answer: the next start tries again
+	if ($list === null) return;
+	foreach ($list as $key => $ct) if (NetworkDependents::parentOf($key,$list) === $id) $names[] = $ct['Name'];
+	if (!$names) return;
+	$seen[$id]['notified'] = true;
+	$name = $list[$id]['Name'];
+	$wait = stayUp($id);
+	$wait = $wait < 60 ? sprintf(_('%s seconds'),$wait) : sprintf(_('%s minutes'),ceil($wait/60));
+	$text = sprintf(_('%s started %s times in a short time. Containers that use its network have no connection until they restart: %s. They are restarted when %s has been running for %s. See the log of %s for the reason.'),$name,$seen[$id]['starts'],implode(', ',$names),$name,$wait,$name);
+	tell($name,sprintf(_('%s keeps restarting'),$name),$text);
+}
+
+// Send a notification
+function tell($name, $subject, $text) {
+	global $docroot;
+	my_logger($text,'docker');
+	exec("$docroot/webGui/scripts/notify -e ".escapeshellarg(_('Docker')." - $name")." -s ".escapeshellarg($subject)." -d ".escapeshellarg($text)." -i warning -l '/Docker' >/dev/null 2>&1");
+}
+
+// Nothing is known about the containers: ask again later. Unknown is not "nothing to do".
+function unanswered($id) {
+	global $silent;
+	if (!retry($id) || $silent) return;
+	$silent = true;
+	tell(_('Network'),_('Docker does not answer'),sprintf(_('Docker does not say which containers use the network of another container. One that lost its network stays without it until Docker answers. This is tried again every %s minutes. See the system log.'),STABLE/60));
+}
+
+// Plan the parents of all containers that are without a network now, or that were stopped here and still have to start
+function check() {
+	global $client, $seen, $due, $left, $silent;
+	$list = NetworkDependents::load($client);
+	if ($list === null) {
+		unanswered(ALL);
+		return;
+	}
+	$silent = false;
+	unset($seen[ALL]);
+	foreach (NetworkDependents::lost($list) as $id => $parent) {
+		if (NetworkDependents::parentOf($id,$list) === $parent) plan($parent);
+	}
+	foreach ($left as [$parent]) if (!isset($due[$parent])) plan($parent);
+}
+
+// Can the dependents of a parent join its network now? One with a health check has to pass it first.
+function ready($ct) {
+	return $ct['Up'] && in_array($ct['Health'],['none','healthy']);
+}
+
+// Is someone stopping this container right now? Reads the newest events first.
+function stopping($id, $ct) {
+	global $stopping;
+	readEvents();
+	// a signal does not have to stop it: wait no longer than a stop can take, with its own timeout (docker stop) or the one of
+	// the Docker settings (Stop on the Docker page); a negative timeout has no limit of its own
+	$timeouts = [NetworkDependents::stopTimeout($ct), NetworkDependents::stopTimeout([])];
+	return isset($stopping[$id]) && now()-$stopping[$id] < (min($timeouts) < 0 ? STABLE : max($timeouts)+10);
+}
+
+function repair($id) {
+	global $client, $seen, $own, $left, $due, $silent;
+	$parent = NetworkDependents::inspect($client,$id);
+	if ($parent === null) {
+		unanswered($id);
+		return;
+	}
+	// removed, stopped, or not healthy yet: its next start or health event plans it again
+	if (!$parent || !ready(NetworkDependents::summary($parent))) return;
+	$startedAt = $parent['State']['StartedAt'];
+	// it restarted just now and that event is not read yet: the time it was up does not count for this start
+	$up = microtime(true)-strtotime($startedAt);
+	if ($up >= 0 && $up < STAY_UP[0]) {
+		$due[$id] = now()+STAY_UP[0]-$up;
+		return;
+	}
+	// it restarted again while its dependents are being restarted: leave the others for its next turn
+	$busy  = false;
+	$ready = function($ct, $key, $dependent) use ($startedAt, &$busy) {
+		global $own;
+		if (!ready($ct) || $ct['StartedAt'] !== $startedAt) return false;
+		// someone is stopping or restarting it: a restart now would start it again after that stop
+		$busy = stopping($key,$dependent);
+		// its start event can be read before the restart of the next one
+		if (!$busy) $own[$key] = true;
+		return !$busy;
+	};
+	$stable = now()-seen($id)['last'] >= STABLE;
+	// Dependents of a restarted dependent follow from its own start event
+	$result = NetworkDependents::restart($client,$id,$ready,false,$unknown);
+	foreach ($result as $key => $ct) {
+		unset($left[$key]);
+		if ($ct['Started']) continue;
+		// no start of ours to expect
+		unset($own[$key]);
+		// one that Docker did start and that is not running now ended by itself or was stopped by someone
+		if ($ct['Error']) $left[$key] = [$id,$ct['FinishedAt']];
+	}
+	// A dependent that was stopped here and could not start, for example because the parent went away at that moment
+	$gone = false;
+	foreach ($left as $key => [$by,$finished]) {
+		if ($by !== $id || isset($result[$key])) continue;
+		$lock = null; // of the previous one
+		$lock = NetworkDependents::lock();
+		$parent = NetworkDependents::inspect($client,$id);
+		$info   = NetworkDependents::inspect($client,$key);
+		// Docker did not answer: it stays on the list
+		if ($parent === null || $info === null) {
+			$unknown = true;
+			break;
+		}
+		// the next start or health event of the parent plans it again
+		$parent = $parent ? NetworkDependents::summary($parent) : [];
+		if (!$parent || !ready($parent) || $parent['StartedAt'] !== $startedAt) {
+			$gone = true;
+			break;
+		}
+		// removed, started by someone, or also stopped by someone
+		if (!$info || $info['State']['Running'] || ($finished === '' ? !$info['State']['Error'] : $info['State']['FinishedAt'] !== $finished)) {
+			unset($left[$key]);
+			continue;
+		}
+		$name = ltrim($info['Name'],'/');
+		my_logger("starting $name again, its last restart failed",'docker');
+		$code = $client->startContainer($key);
+		$info = NetworkDependents::inspect($client,$key);
+		if ($code === true || !empty($info['State']['Running'])) {
+			$own[$key] = true;
+			unset($left[$key]);
+		} else {
+			my_logger("$name did not start: ".(($info['State']['Error'] ?? '') ?: ($code ?: 'no answer from Docker')),'docker');
+			// not known now: it is still the one that was stopped at that time
+			if ($info) $left[$key] = [$id,$info['State']['FinishedAt']];
+		}
+	}
+	unset($lock);
+	seen($id);
+	if ($result && !$stable) $seen[$id]['rounds']++;
+	if ($unknown) {
+		unanswered($id);
+		return;
+	}
+	$silent = false;
+	if ($gone) return;
+	if ($busy) {
+		$due[$id] = now()+1;
+		return;
+	}
+	if ($waiting = array_keys(array_filter($left,fn($ct) => $ct[0] === $id))) {
+		if (retry($id) && !$seen[$id]['told']) $seen[$id]['told'] = tellLeft($id,$waiting);
+		return;
+	}
+	if ($stable) {
+		unset($seen[$id]);
+		return;
+	}
+	$seen[$id]['tries'] = 0;
+	$seen[$id]['told'] = false;
+}
+
+// Look again with growing delay. Returns true once the short delays are used up; from then on it is every STABLE seconds.
+function retry($id) {
+	global $seen, $due;
+	seen($id);
+	$tries = ++$seen[$id]['tries'];
+	$due[$id] = now()+(STAY_UP[$tries] ?? STABLE);
+	return $tries >= count(STAY_UP);
+}
+
+// Name the containers that could not be restarted. Returns whether the user was told.
+function tellLeft($id, $keys) {
+	global $client;
+	$names = [];
+	foreach ($keys as $key) if ($info = NetworkDependents::inspect($client,$key)) $names[] = ltrim($info['Name'],'/');
+	$parent = NetworkDependents::inspect($client,$id);
+	if (!$names || !$parent) return false;
+	$name = ltrim($parent['Name'],'/');
+	tell($name,_('Containers could not be restarted'),sprintf(_('%s restarted. These containers use its network and could not be restarted to reconnect them: %s. This is tried again every %s minutes. See their logs for the reason.'),$name,implode(', ',$names),STABLE/60));
+	return true;
+}
+
+function event($event) {
+	global $stopping;
+	$id = $event['Actor']['ID'] ?? $event['id'] ?? '';
+	if (!$id) return;
+	switch ($event['Action'] ?? $event['status'] ?? '') {
+	case 'kill':
+		$stopping[$id] = now();
+		break;
+	case 'start':
+		unset($stopping[$id]);
+		started($id);
+		break;
+	case 'health_status: healthy':
+		plan($id);
+		break;
+	case 'unpause':
+		// a dependent that was paused when its parent restarted
+		check();
+		break;
+	}
+}
+
+// Handle the events that arrived until now
+function readEvents() {
+	global $events, $buffer;
+	while (($data = fread($events,8192)) !== false && $data !== '') $buffer .= $data;
+	while (($end = strpos($buffer,"\n")) !== false) {
+		$event  = json_decode(substr($buffer,0,$end),true);
+		$buffer = substr($buffer,$end+1);
+		if ($event) event($event);
+	}
+}
+
+// Ask Docker for the events. Returns why it failed, or an empty string.
+function subscribe() {
+	global $events, $buffer;
+	$buffer = '';
+	$filter = json_encode(['type' => ['container'], 'event' => ['start','unpause','health_status','kill']]);
+	$events = @stream_socket_client('unix:///var/run/docker.sock',$errno,$errstr);
+	if (!$events) return "cannot connect to Docker: $errstr";
+	fwrite($events,"GET /events?since=".time()."&filters=".rawurlencode($filter)." HTTP/1.0\r\nHost: localhost\r\n\r\n");
+	$status = trim((string)fgets($events));
+	if (!preg_match('# 200 #',"$status ")) return 'Docker answered: '.($status ?: 'nothing');
+	while (($line = fgets($events)) !== false && rtrim($line) !== '');
+	stream_set_blocking($events,false);
+	return '';
+}
+
+// Handle events and the parents whose time has come, until the connection ends
+function watch() {
+	global $events, $due, $seen, $stopping;
+	// PHP can already hold the first events in its own buffer, where stream_select() does not see them
+	$read = true;
+	while (true) {
+		if ($read) {
+			readEvents();
+			if (feof($events)) return;
+		}
+		foreach ($due as $id => $time) {
+			if ($time > now()) continue;
+			unset($due[$id]);
+			if ($id === ALL) check(); else repair($id);
+			// restarting takes time: first read what happened meanwhile
+			break;
+		}
+		// forget what has been quiet for long enough
+		foreach ($stopping as $id => $time) if (now()-$time >= STABLE) unset($stopping[$id]);
+		foreach ($seen as $id => $ct) if (!isset($due[$id]) && now()-$ct['last'] >= STABLE) unset($seen[$id]);
+		$sockets = [$events];
+		$none = null;
+		// without a parent to look at, sleep until the next event
+		$wait = $due ? max(0,min($due)-now()) : null;
+		$read = stream_select($sockets,$none,$none,$wait === null ? null : (int)$wait,$wait === null ? null : (int)(fmod($wait,1)*1e6)) > 0;
+	}
+}
+
+// Docker can go away and come back without rc.docker, which ends this script when it stops Docker: connect again, with
+// growing delay
+$pause = 1;
+for (;;) {
+	$error = subscribe();
+	if ($error === '') {
+		$pause = 1;
+		// after subscribing, so no start is missed in between
+		check();
+		watch();
+		$error = 'the connection to Docker ended';
+	}
+	if ($pause == 1) my_logger("containers are not watched for a lost network until Docker answers: $error",'docker');
+	sleep($pause);
+	$pause = min($pause*2,60);
+}
+?>
