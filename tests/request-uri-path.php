@@ -25,6 +25,7 @@ $cases = [
   ['/assets//logo.png', '/assets/logo.png'],
   ['//assets/logo.png', '/assets/logo.png'],
   ['///assets///logo.png', '/assets/logo.png'],
+  ['//webGui%2finclude%2fFileSystemStatus.php/favicon.ico', '/webGui/include/FileSystemStatus.php/favicon.ico'],
   ['/assets%2Flogo.png', '/assets/logo.png'],
   ['/assets/my%20logo.png', '/assets/my logo.png'],
   ['/assets/a+b.png', '/assets/a+b.png'],
@@ -69,6 +70,7 @@ try {
   $docroot = $fixture.'/public';
   mkdir($docroot);
   mkdir($docroot.'/assets');
+  file_put_contents($docroot.'/favicon.ico', 'icon fixture');
   file_put_contents($docroot.'/assets/my logo.png', 'image fixture');
   file_put_contents($fixture.'/outside.txt', 'outside fixture');
   symlink($fixture.'/outside.txt', $docroot.'/assets/linked.png');
@@ -85,6 +87,10 @@ try {
   }
   if (isAllowedPublicAssetRequest('/assets/linked.png', $docroot, ['/assets/linked.png'])) {
     throw new RuntimeException('A listed asset must not follow an unapproved external link.');
+  }
+  $_SERVER['REQUEST_URI'] = '//webGui%2finclude%2fFileSystemStatus.php/favicon.ico';
+  if (isAllowedPublicAssetRequest(getRequestUriPath(), $docroot, ['/favicon.ico'])) {
+    throw new RuntimeException('A PHP path suffix must not collapse into a public asset request.');
   }
   $_SERVER['REQUEST_URI'] = $components.'/standalone.js?version=2';
   if (!isWebComponentsRequest(getCanonicalRequestUri($docroot))) {
