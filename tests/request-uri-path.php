@@ -100,7 +100,7 @@ try {
   if (getCanonicalRequestUri($docroot) !== '') {
     throw new RuntimeException('Canonical paths must stay inside the document root.');
   }
-  echo "5 public asset and filesystem checks passed.\n";
+  echo "6 public asset and filesystem checks passed.\n";
 
   mkdir($fixture.'/sessions');
   $handler = dirname(__DIR__).'/emhttp/auth-request.php';
