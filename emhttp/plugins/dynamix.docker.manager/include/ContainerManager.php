@@ -37,4 +37,6 @@ foreach ($containers as $ct) {
   DockerUtil::docker("$action $ct >/dev/null");
   addRoute($ct);
 }
+// containers that kept running while the one that provides their network was stopped
+if ($action == 'start') NetworkDependents::follow($dockerClient, $containers);
 ?>

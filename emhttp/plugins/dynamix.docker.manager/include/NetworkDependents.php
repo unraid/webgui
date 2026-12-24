@@ -80,5 +80,125 @@ class NetworkDependents {
 		}
 		return $lost;
 	}
+
+	// Same lock file as the rebuild of dependents after their parent was recreated: one of the two at a time.
+	private static function lock() {
+		$lock = fopen('/var/run/dockerman-netdep.lock','ce');
+		if ($lock) flock($lock,LOCK_EX);
+		return $lock;
+	}
+
+	// Details of a container: false when it does not exist, null when Docker did not answer or answered with an error.
+	// The last two are not the same: a container that Docker says nothing about can still need its network back.
+	private static function inspect(DockerClient $client, $id) {
+		$info = $client->getDockerJSON("/containers/$id/json",'GET',$code);
+		if ($code === true && !empty($info['Id'])) return $info;
+		return $code === 'No such container' ? false : null;
+	}
+
+	// [full ID => summary()] of the running containers that use the network of another container, and of the containers they use.
+	// null when Docker did not answer: that is not known, and not the same as "there are none".
+	public static function load($client) {
+		// Docker does not always answer: ask three times
+		for ($try = 1; ($list = self::read($client)) === null && $try < 3; $try++) sleep(1);
+		if ($list === null) my_logger('Docker did not answer which containers use the network of another container','docker');
+		return $list;
+	}
+
+	// The list for load(), or null when Docker did not answer one of the questions
+	private static function read(DockerClient $client) {
+		$list = $queue = [];
+		$complete = false;
+		// an answer that breaks off looks like an empty list
+		$containers = $client->getDockerJSON('/containers/json','GET',$code,function($line) use (&$complete) {
+			if (is_array(json_decode($line,true))) $complete = true;
+		});
+		if ($code !== true || !$complete) return null;
+		foreach ($containers as $ct) {
+			if (strncmp($ct['HostConfig']['NetworkMode'] ?? '','container:',10) == 0) $queue[] = $ct['Id'];
+		}
+		while ($queue) {
+			$info = self::inspect($client,array_shift($queue));
+			if ($info === null) return null;
+			// removed meanwhile, or already in the list
+			if (!$info || isset($list[$info['Id']])) continue;
+			$list[$info['Id']] = $ct = static::summary($info);
+			if ($ct['Parent'] !== '') $queue[] = $ct['Parent'];
+		}
+		return $list;
+	}
+
+	// Running, not paused containers that use the network of $parent directly and lost it, as [ID => name]
+	public static function waiting($parent, $list) {
+		$names = [];
+		foreach (static::lost($list) as $id => $by) {
+			if ($by === $parent && static::parentOf($id,$list) === $parent && !$list[$id]['Paused']) $names[$id] = $list[$id]['Name'];
+		}
+		return $names;
+	}
+
+	// Restart the running containers that lost the network of $parent, one after another, so each joins the new one.
+	// $parent is a full ID. $ready($summary) decides just before each restart whether the parent can take them.
+	// With $chain also those that use the network of a restarted dependent.
+	// Returns [ID => ['Name', 'Error' => why it was not reconnected, empty when it was]].
+	// $unknown becomes true when Docker did not say which containers there are, so some can be left without a network.
+	public static function restart($client, $parent, $ready, $chain=true, &$unknown=false) {
+		$result = [];
+		$tried  = [];
+		while (true) {
+			// look again before every restart: the previous one can have taken a while, and something else can have acted
+			$lock = self::lock();
+			$list = static::load($client);
+			if ($list === null) {
+				$unknown = true;
+				break;
+			}
+			$todo = array_diff_key(static::waiting($parent,$list),$tried);
+			if (!$todo) break;
+			$id   = array_key_first($todo);
+			if (!$ready($list[$parent])) break;
+			$name = $todo[$id];
+			$tried[$id] = true;
+			my_logger("restarting $name: {$list[$parent]['Name']}, whose network it uses, restarted and left it without a network",'docker');
+			$code = $client->restartContainer($id,self::stopTimeout($list[$id]));
+			$info = self::inspect($client,$id);
+			$error = '';
+			if (!$info) {
+				// nothing known about it: go by the answer to the restart
+				$error = $code === true ? '' : (is_string($code) ? $code : 'no answer from Docker');
+			} elseif (empty($info['State']['Running'])) {
+				$error = ($info['State']['Error'] ?? '') ?: (is_string($code) ? $code : 'not running');
+			} elseif ($code !== true && (($list = static::load($client)) === null || isset(static::lost($list)[$id]))) {
+				// it runs, but as far as known was never restarted
+				$error = is_string($code) ? $code : 'not restarted';
+			}
+			if ($error) my_logger("$name was not reconnected: $error",'docker');
+			$result[$id] = ['Name' => $name, 'Error' => $error];
+			unset($lock);
+			if ($chain && !$error) $result += static::restart($client,$id,$ready,true,$unknown);
+		}
+		return $result;
+	}
+
+	// Seconds a container gets to stop: its own value (docker run --stop-timeout), otherwise the one of the Docker settings
+	private static function stopTimeout($ct) {
+		global $dockercfg;
+		$default = _var($dockercfg,'DOCKER_TIMEOUT');
+		return $ct['StopTimeout'] ?? (is_numeric($default) ? (int)$default : 10);
+	}
+
+	// After Start or Restart of containers (names or short IDs) in the GUI. Returns true, or a message for the user.
+	public static function follow($client, $containers) {
+		$list = static::load($client);
+		$unknown = $list === null;
+		$result = [];
+		foreach (array_unique(static::lost($list ?? [])) as $parent) {
+			if (!in_array($list[$parent]['Name'],$containers) && !in_array(substr($parent,0,12),$containers)) continue;
+			$result += static::restart($client,$parent,fn($ct) => $ct['Up'],true,$unknown);
+		}
+		$failed = array_column(array_filter($result,fn($ct) => $ct['Error']),'Name');
+		if ($failed) return sprintf(_('These containers use its network and could not be restarted: %s. See their logs, then restart them.'),implode(', ',$failed));
+		return $unknown ? _('Docker did not say which containers use its network. Restart those that this page shows as "No network".') : true;
+	}
 }
 ?>

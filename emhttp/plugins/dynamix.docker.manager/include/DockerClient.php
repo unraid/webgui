@@ -965,9 +965,14 @@ class DockerClient {
 		return $code;
 	}
 
-	public function restartContainer($id) {
+	// $t: seconds to wait for the container to stop, by default what Docker uses for it
+	public function restartContainer($id, $t=null) {
 		if (!$this->prepareContainerCpuIsolation($id)) return _('Could not apply CPU isolation');
-		$this->getDockerJSON("/containers/$id/restart", 'POST', $code);
+		$timeout = ini_get('default_socket_timeout');
+		// Docker answers after the container stopped and started again
+		if ($t !== null) ini_set('default_socket_timeout',$t < 0 ? -1 : max($timeout,$t+60)); // negative: no limit
+		$this->getDockerJSON("/containers/$id/restart".($t === null ? '' : "?t=$t"), 'POST', $code);
+		ini_set('default_socket_timeout',$timeout);
 		$this->flushCache($this::$containersCache);
 		addRoute($id); // add route for remote WireGuard access
 		return $code;

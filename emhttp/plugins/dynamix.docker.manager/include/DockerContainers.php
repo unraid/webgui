@@ -81,13 +81,13 @@ function network_lost($ct) {
   } elseif (!$lost['Up'] && $paused) {
     $text = sprintf(_('%s, which provides it, is not running. Start %s, then resume and restart %s.'),$lost['Name'],$lost['Name'],$paused);
   } elseif (!$lost['Up']) {
-    $text = sprintf(_('%s, which provides it, is not running. Start %s, then restart %s.'),$lost['Name'],$lost['Name'],$name);
+    $text = sprintf(_('%s, which provides it, is not running. Start %s to reconnect %s.'),$lost['Name'],$lost['Name'],$name);
   } elseif ($paused && $paused === $lost['First']) {
     $text = sprintf(_('%s, which provides it, was restarted. Resume %s, then restart it.'),$lost['Name'],$paused);
   } elseif ($paused) {
     $text = sprintf(_('%s, which provides it, was restarted. Restart %s, then resume and restart %s.'),$lost['Name'],$lost['First'],$paused);
   } elseif ($lost['First'] !== $name) {
-    $text = sprintf(_('%s, which provides it, was restarted. Restart %s, then %s.'),$lost['Name'],$lost['First'],$name);
+    $text = sprintf(_('%s, which provides it, was restarted. Restart %s to reconnect both.'),$lost['Name'],$lost['First']);
   } else {
     $text = sprintf(_('%s, which provides it, was restarted. Restart %s to reconnect it.'),$lost['Name'],$name);
   }
