@@ -1451,8 +1451,11 @@ Please also refer to the [VFS_FRUIT MAN PAGE](https://www.mankier.com/8/vfs_frui
 :end
 
 :smb_enable_netbios_help:
-Select 'Yes' to enable NetBIOS.  If enabled, SMBv1 protocol will also be recognized.  If disabled,
-clients must use SMBv2 or higher.
+Select 'Yes' to enable NetBIOS.  If enabled, SMBv1 protocol will also be recognized, and SMB will not
+listen on IPv6 addresses.  If disabled, clients must use SMBv2 or higher.
+
+Leave this set to 'No' unless you have a very old device which needs NetBIOS or SMBv1.  Current versions of
+Windows discover the server through WSD instead, see *Enable WSD* below.
 :end
 
 :smb_enable_wsd_help:
