@@ -126,6 +126,30 @@ HTML;
 }
 
 if (isset($_POST['contName'])) {
+  // The form sends the Config rows packed in one field (contConfig) and ends with contFormEnd.
+  // PHP drops every input field past max_input_vars (default 1000) and each Config row has 10 fields,
+  // so a template with about 95 rows lost its last rows, or got the raw Default of a half-sent row.
+  $packed = isset($_POST['contConfig']) && $_POST['contConfig'] !== '' ? json_decode($_POST['contConfig'], true) : null;
+  $confKeys = ['confName','confTarget','confDefault','confMode','confDescription','confType','confDisplay','confRequired','confMask','confValue'];
+  $complete = !isset($_POST['contConfig']) || isset($_POST['contFormEnd']);
+  if (is_array($packed)) {
+    $rows = count((array)($packed['confName'] ?? []));
+    foreach ($confKeys as $key) {
+      $list = array_values((array)($packed[$key] ?? []));
+      if (count($list) != $rows) $complete = false;
+      $_POST[$key] = array_map(fn($v) => is_scalar($v) ? (string)$v : '', $list);
+    }
+  } elseif (isset($_POST['contConfig']) && $_POST['contConfig'] !== '') {
+    $complete = false;
+  }
+  if (!$complete) {
+    readfile("$docroot/plugins/dynamix.docker.manager/log.htm");
+    echo '<link type="text/css" rel="stylesheet" href="'.autov("/plugins/dynamix.docker.manager/sheets/AddContainer.css",true).'">';
+    echo '<p><span class="error">'._('The container settings arrived incomplete, so nothing was saved or changed').'. ';
+    echo sprintf(_('PHP accepts at most %s input fields per request (max_input_vars)'), htmlspecialchars(ini_get('max_input_vars'))).'.</span></p>';
+    echo '<div style="text-align:center"><button type="button" onclick="window.parent.done()">'._('Done').'</button></div><br>';
+    goto END;
+  }
   $postXML = postToXML($_POST, true);
   $dry_run = isset($_POST['dryRun']) && $_POST['dryRun']=='true';
   if (!$dry_run && !headers_sent()) header('X-Accel-Buffering: no');
@@ -851,6 +875,13 @@ function prepareConfig(form, submitter) {
   }
   $(form).find('input[id^="box"]').each(function(){if ($(this).prop('checked')) vcpu.push($('#'+$(this).prop('id').replace('box','cpu')).text());});
   form.contCPUset.value = vcpu.join(',');
+  // Send the Config rows as one field: PHP drops input fields past max_input_vars (default 1000)
+  var packed = {};
+  ['confName','confTarget','confDefault','confMode','confDescription','confType','confDisplay','confRequired','confMask','confValue'].forEach(function(key){
+    packed[key] = [];
+    $(form).find('[name="'+key+'[]"]').each(function(){packed[key].push($(this).val());}).prop('disabled',true);
+  });
+  form.contConfig.value = JSON.stringify(packed);
   if (submitter?.name !== 'dryRun') {
     // Keep the WebGUI document loaded while the separate response streams logs.
     form.action = '/plugins/dynamix.docker.manager/include/CreateDocker.php';
@@ -860,6 +891,11 @@ function prepareConfig(form, submitter) {
   }
   return true;
 }
+
+// Fields disabled by prepareConfig come back disabled when the browser restores the page from its cache
+$(window).on('pageshow', function(){
+  $('#canvas form').find('[name^="conf"][name$="[]"]').prop('disabled',false);
+});
 
 function makeName(type) {
   var i = $("#configLocation input[name^='confType'][value='"+type+"']").length+1;
@@ -1014,6 +1050,7 @@ if (isset($xml["Config"])) {
 <form markdown="1" method="POST" autocomplete="off" onsubmit="return prepareConfig(this, event.submitter)">
 <input type="hidden" name="csrf_token" value="<?=$var['csrf_token']?>">
 <input type="hidden" name="contCPUset" value="">
+<input type="hidden" name="contConfig" value="">
 <?if ($xmlType=='edit' && is_file($xmlTemplate) && dirname($xmlTemplate)==$dockerManPaths['templates-user']):?>
 <input type="hidden" name="sourceTemplate" value="<?=htmlspecialchars(basename($xmlTemplate))?>">
 <?endif;?>
@@ -1594,6 +1631,7 @@ _(Privileged)_:
     <?if ($authoringMode):?><button type="submit" name="dryRun" value="true" onclick="$('*[required]').prop('required', null);">_(Save)_</button><?endif;?>
   </span>
 
+<input type="hidden" name="contFormEnd" value="1">
 </form>
 </div>
 <iframe id="dockerInstallProgress" name="dockerInstallProgress" title="_(Container installation progress)_" hidden></iframe>

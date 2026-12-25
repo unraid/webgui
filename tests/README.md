@@ -24,6 +24,7 @@ no HTTP server or appliance is needed.
 Chromium. It runs the real install response handler with stubbed Docker calls
 on a loopback server. It checks that progress stays in the frame, the header
 stays mounted, and Done, View Container Log, and template preview still work.
+Its form has 120 Config rows and checks that they arrive packed in one field.
 
 ```sh
 node tests/docker-install-progress.cjs

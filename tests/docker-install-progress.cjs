@@ -18,6 +18,9 @@ const frame = source.match(/<iframe id="dockerInstallProgress"[^>]+><\/iframe>/)
 const navigation = readFileSync(path.join(emhttp, 'webGui/include/DefaultPageLayout/HeadInlineJS.php'), 'utf8');
 const done = navigation.match(/function done\([\s\S]*?\n}\n/)[0];
 const fixtureToken = 'fixture-csrf-token';
+const configKeys = ['confName', 'confTarget', 'confDefault', 'confMode', 'confDescription', 'confType', 'confDisplay', 'confRequired', 'confMask', 'confValue'];
+// 120 rows of 10 fields are more than PHP's default limit of 1000 input fields per request.
+const configRows = Array.from({ length: 120 }, (_, row) => configKeys.map(key => `<input type="hidden" name="${key}[]" value="${key} ${row}">`).join('')).join('');
 const pullStarted = '<script>addLog("Pull started");</script>';
 
 async function run() {
@@ -112,9 +115,12 @@ async function run() {
               <input name="contIcon" value="fixture">
               <input name="contMyMAC" value="AA-BB-CC-DD-EE-FF">
               <input name="contCPUset" type="hidden">
+              <input name="contConfig" type="hidden">
               <select name="contNetwork"><option value="bridge">Bridge</option></select>
               ${pathname.endsWith('/UpdateContainer') ? '<input name="existingContainer" type="hidden" value="test-container">' : ''}
+              ${configRows}
               <input type="submit" value="Apply"><button type="submit" name="dryRun" value="true">Save</button>
+              <input name="contFormEnd" type="hidden" value="1">
             </form></div>${frame}</body></html>`);
         } else {
           response.writeHead(200, { 'Content-Type': 'text/html' }).end('<p>Container list</p>');
@@ -159,6 +165,12 @@ async function run() {
       assert.equal(install.data.csrf_token, fixtureToken);
       assert.equal(install.data.contMyMAC, 'aa:bb:cc:dd:ee:ff');
       assert.equal(install.data.existingContainer, scenario.edits ? 'test-container' : undefined);
+      const config = JSON.parse(install.data.contConfig);
+      for (const key of configKeys) {
+        assert.deepEqual(config[key], Array.from({ length: 120 }, (_, row) => `${key} ${row}`));
+        assert.equal(`${key}[]` in install.data, false, 'Config rows should only be sent packed');
+      }
+      assert.equal(install.data.contFormEnd, '1');
       install.finish();
       const viewLog = progress.getByRole('button', { name: 'View Container Log' });
       if (scenario.fails) {
