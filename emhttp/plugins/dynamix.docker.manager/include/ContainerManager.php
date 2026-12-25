@@ -37,4 +37,10 @@ foreach ($containers as $ct) {
   DockerUtil::docker("$action $ct >/dev/null");
   addRoute($ct);
 }
+// running containers without a network, also when the one that provides it was running already
+if ($action == 'start') {
+  $success = NetworkDependents::follow($dockerClient, array_column($info,'Name'));
+  // the page shows this text
+  if ($success !== true) echo $success;
+}
 ?>

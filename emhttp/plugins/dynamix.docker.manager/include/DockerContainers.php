@@ -71,6 +71,28 @@ function my_lang_log($text) {
   }
   return _(_($text),2);
 }
+// Why a container has no network, and what to do about it. The names are the containers it depends on.
+function network_lost($ct) {
+  $lost = $ct['NetworkLost'];
+  $name = $ct['Name'];
+  $paused = $lost['Paused'] ?: ($ct['Paused'] ? $name : '');
+  if (count($lost['Start']) > 1) {
+    $text = sprintf(_('%s, which provides it, is not running. Start in this order: %s.'),$lost['Name'],implode(', ',$lost['Start']));
+  } elseif (!$lost['Up'] && $paused) {
+    $text = sprintf(_('%s, which provides it, is not running. Start %s, then resume and restart %s.'),$lost['Name'],$lost['Name'],$paused);
+  } elseif (!$lost['Up']) {
+    $text = sprintf(_('%s, which provides it, is not running. Start %s to reconnect %s.'),$lost['Name'],$lost['Name'],$name);
+  } elseif ($paused && $paused === $lost['First']) {
+    $text = sprintf(_('%s, which provides it, was restarted. Resume %s, then restart it.'),$lost['Name'],$paused);
+  } elseif ($paused) {
+    $text = sprintf(_('%s, which provides it, was restarted. Restart %s, then resume and restart %s.'),$lost['Name'],$lost['First'],$paused);
+  } elseif ($lost['First'] !== $name) {
+    $text = sprintf(_('%s, which provides it, was restarted. Restart %s to reconnect both.'),$lost['Name'],$lost['First']);
+  } else {
+    $text = sprintf(_('%s, which provides it, was restarted. Restart %s to reconnect it.'),$lost['Name'],$name);
+  }
+  return "<div class='network-lost'><span class='orange-text'><i class='fa fa-chain-broken fa-fw'></i> "._('No network')."</span><br>".htmlspecialchars($text)."</div>";
+}
 foreach ($containers as $ct) {
   $name = $ct['Name'];
   $id = $ct['Id'];
@@ -286,7 +308,7 @@ foreach ($containers as $ct) {
     }
   }
   echo "<div class='advanced'><i class='fa fa-info-circle fa-fw'></i> ".compress(_($version),12,0)."</div></td>";
-  echo "<td style='white-space:nowrap'><span class='docker_readmore'> ".implode('<br>',$networks).$TS_status."</span></td>";
+  echo "<td style='white-space:nowrap'><span class='docker_readmore'> ".implode('<br>',$networks).$TS_status."</span>".($ct['NetworkLost'] ? network_lost($ct) : '')."</td>";
   echo "<td style='white-space:nowrap'><span class='docker_readmore'> ".implode('<br>',$network_ips)."</span></td>";
   echo "<td style='white-space:nowrap'><span class='docker_readmore'>".implode('<br>',$ports_internal)."</span></td>";
   echo "<td style='white-space:nowrap'><span class='docker_readmore'>".implode('<br>',$ports_external)."</span></td>";
