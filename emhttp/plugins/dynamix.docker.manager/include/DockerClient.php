@@ -876,9 +876,11 @@ class DockerClient {
 
 	public function getDockerJSON($url, $method='GET', &$code=null, $callback=null, $unchunk=false, $headers=null) {
 		$api = ''; // latest API version. See https://docs.docker.com/develop/sdk/#api-version-matrix
-		$fp = stream_socket_client('unix:///var/run/docker.sock', $errno, $errstr);
+		$fp = @stream_socket_client('unix:///var/run/docker.sock', $errno, $errstr);
 		if ($fp === false) {
-			echo "Couldn't create socket: [$errno] $errstr";
+			// not in the output: that can be JSON
+			$code = "Couldn't create socket: [$errno] $errstr";
+			my_logger($code,'docker');
 			return [];
 		}
 		$protocol = $unchunk ? 'HTTP/1.0' : 'HTTP/1.1';

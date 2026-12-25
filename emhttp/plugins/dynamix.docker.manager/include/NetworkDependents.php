@@ -199,8 +199,8 @@ class NetworkDependents {
 			$result += static::restart($client,$parent,fn($ct) => $ct['Up'],true,$unknown);
 		}
 		$failed = array_column(array_filter($result,fn($ct) => $ct['Error']),'Name');
-		if ($failed) return sprintf(_('These containers use its network and could not be restarted: %s. See their logs, then restart them.'),implode(', ',$failed));
-		return $unknown ? _('Docker did not say which containers use its network. Restart those that this page shows as "No network".') : true;
+		if ($failed) return sprintf(_('These containers use the network of another container and could not be restarted: %s. See their logs, then restart them.'),implode(', ',$failed));
+		return $unknown ? _('Docker did not say which containers use the network of another container. Restart those that this page shows as "No network".') : true;
 	}
 }
 ?>
