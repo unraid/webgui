@@ -1,0 +1,48 @@
+name: Notify private WebGUI mirror
+
+on:
+  push:
+    branches:
+      - 7.3
+      - master
+
+permissions:
+  contents: read
+
+concurrency:
+  group: notify-private-webgui-mirror-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch mirror update
+        uses: actions/github-script@v7
+        env:
+          TARGET_REPOSITORY: ${{ secrets.WEBGUI_SECURITY_DISPATCH_REPOSITORY }}
+          SOURCE_BRANCH: ${{ github.ref_name }}
+          SOURCE_SHA: ${{ github.sha }}
+        with:
+          github-token: ${{ secrets.UNRAID_BOT_GITHUB_ADMIN_TOKEN }}
+          script: |
+            const target = process.env.TARGET_REPOSITORY;
+            if (!/^[^/]+\/[^/]+$/.test(target)) {
+              core.setFailed('WEBGUI_SECURITY_DISPATCH_REPOSITORY must be owner/repository');
+              return;
+            }
+
+            const [owner, repo] = target.split('/');
+            await github.rest.repos.createDispatchEvent({
+              owner,
+              repo,
+              event_type: 'webgui-branch-updated',
+              client_payload: {
+                branch: process.env.SOURCE_BRANCH,
+                sha: process.env.SOURCE_SHA,
+                source_repository: process.env.GITHUB_REPOSITORY,
+                source_event: process.env.GITHUB_EVENT_NAME,
+              },
+            });
+
+            core.info(`Dispatched ${process.env.SOURCE_BRANCH}@${process.env.SOURCE_SHA} to ${target}`);
