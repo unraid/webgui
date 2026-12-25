@@ -1977,10 +1977,10 @@ function changeMode(item) {
   }
 <?endif;?>
 <?if (_var($var,'shareNFSEnabled')=='yes'):?>
-  if ($('.nfs.share3').parent().find('tr:eq(1)').is(':visible')) {
+  if (startup || $('.nfs.share3').parent().find('tr:eq(1)').is(':visible')) {
     if (item==2) $('.nfs.share3').show(); else $('.nfs.share3').hide();
   }
-  if ($('.nfs.user3').parent().find('tr:eq(1)').is(':visible')) {
+  if (startup || $('.nfs.user3').parent().find('tr:eq(1)').is(':visible')) {
     if (item==2) $('.nfs.user3').show(); else $('.nfs.user3').hide();
   }
 <?endif;?>
