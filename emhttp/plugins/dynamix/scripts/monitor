@@ -323,6 +323,29 @@ function check_usage(&$disk,$used,$text,$info) {
   }
 }
 
+function check_mount(&$disk,$text,$info) {
+  global $notify,$saved,$server,$var;
+  // file systems are only expected to be mounted when the array is started in normal mode
+  if (_var($var,'fsState')!='Started' || _var($var,'startMode')=='Maintenance' || _var($disk,'type')=='Boot') return;
+  $named  = no_tilde(_var($disk,'name'));
+  $status = _var($disk,'fsStatus');
+  $item   = 'mount';
+  $last   = $saved[$item][$named] ?? '';
+  if (strncmp($status,'Unmountable',11)==0) {
+    // remember the disk, so another disk in the same slot is reported again
+    $id = _var($disk,'id') ?: 'none';
+    if ($id!=$last) {
+      // all in the description, the message field is not shown in the browser
+      $info .= ". The files on it are not available. Do not format it if it held files, formatting erases them. A new disk needs to be formatted on the Main page before its first use.";
+      exec("$notify -l '/Main' -e ".escapeshellarg("Unraid $text file system")." -s ".escapeshellarg("Alert [$server] - $text is not mounted ($status)")." -d ".escapeshellarg("$info")." -i \"alert\" 2>/dev/null");
+      $saved[$item][$named] = $id;
+    }
+  } elseif ($status=='Mounted' && $last) {
+    exec("$notify -l '/Main' -e ".escapeshellarg("Unraid $text file system message")." -s ".escapeshellarg("Notice [$server] - $text is mounted")." -d ".escapeshellarg("$info")." 2>/dev/null");
+    unset($saved[$item][$named]);
+  }
+}
+
 // check array devices
 foreach ($disks as $disk) {
   $name   = _var($disk,'name');
@@ -337,6 +360,8 @@ foreach ($disks as $disk) {
   check_smart($disk,port_name($disk['smDevice'] ?? $device),$text,$info);
 // process disk usage notifications
   check_usage($disk,_var($disk,'fsSize',0)>0?100-round(100*_var($disk,'fsFree',0)/$disk['fsSize']):-1,$text,$info);
+// process file system notifications
+  check_mount($disk,$text,$info);
 // process disk operation notifications
   $warn = strtok(_var($disk,'color'),'-');
   $item = 'disk';
