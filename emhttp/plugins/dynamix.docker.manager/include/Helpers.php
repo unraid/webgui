@@ -20,7 +20,7 @@ function docker_env_option($name,$values) {
 
 function addRoute($ct) {
   // add static route(s) for remote WireGuard access
-  [$pid,$net] = array_pad(explode(' ',exec("docker inspect --format='{{.State.Pid}} {{.NetworkSettings.Networks}}' $ct")),2,'');
+  [$pid,$net] = array_pad(explode(' ',exec("docker inspect --format='{{.State.Pid}} {{.NetworkSettings.Networks}}' ".escapeshellarg($ct))),2,'');
   $net = substr($net,4,strpos($net,':')-4);
   if (!$pid || $net != 'br0') return;
   $thisip  = ipaddr();
