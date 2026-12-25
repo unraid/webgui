@@ -968,11 +968,14 @@ class DockerClient {
 	}
 
 	// $t: seconds to wait for the container to stop, by default what Docker uses for it
-	public function restartContainer($id, $t=null) {
+	// $sent: whether Docker was asked to restart it
+	public function restartContainer($id, $t=null, &$sent=false) {
+		$sent = false;
 		if (!$this->prepareContainerCpuIsolation($id)) return _('Could not apply CPU isolation');
 		$timeout = ini_get('default_socket_timeout');
 		// Docker answers after the container stopped and started again
 		if ($t !== null) ini_set('default_socket_timeout',$t < 0 ? -1 : max($timeout,$t+60)); // negative: no limit
+		$sent = true;
 		$this->getDockerJSON("/containers/$id/restart".($t === null ? '' : "?t=$t"), 'POST', $code);
 		ini_set('default_socket_timeout',$timeout);
 		$this->flushCache($this::$containersCache);

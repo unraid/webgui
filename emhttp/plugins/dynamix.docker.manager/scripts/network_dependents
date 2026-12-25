@@ -197,8 +197,8 @@ function repair($id) {
 			$gone = true;
 			break;
 		}
-		// removed, started by someone, or also stopped by someone
-		if (!$info || $info['State']['Running'] || ($finished === '' ? !$info['State']['Error'] : $info['State']['FinishedAt'] !== $finished)) {
+		// removed, started by someone, or also stopped by someone (null: this script did not stop it)
+		if (!$info || $finished === null || $info['State']['Running'] || ($finished === '' ? !$info['State']['Error'] : $info['State']['FinishedAt'] !== $finished)) {
 			unset($left[$key]);
 			continue;
 		}

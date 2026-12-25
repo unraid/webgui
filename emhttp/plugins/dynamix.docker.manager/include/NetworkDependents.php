@@ -142,9 +142,9 @@ class NetworkDependents {
 	// each restart whether it is the time for it; when not, the others are left too.
 	// With $chain also those that use the network of a restarted dependent.
 	// Returns [ID => ['Name', 'Error' => why it was not reconnected, empty when it was, 'Started' => whether Docker started it,
-	// 'FinishedAt' => when it stopped, empty when not known]].
+	// 'FinishedAt' => when it stopped, empty when not known, null when Docker was not asked to restart it]].
 	// $unknown becomes true when Docker did not say which containers there are, so some can be left without a network.
-	public static function restart($client, $parent, $ready, $chain=true, &$unknown=false) {
+	public static function restart(DockerClient $client, $parent, $ready, $chain=true, &$unknown=false) {
 		$result = [];
 		$tried  = [];
 		while (true) {
@@ -162,7 +162,7 @@ class NetworkDependents {
 			$name = $todo[$id];
 			$tried[$id] = true;
 			my_logger("restarting $name: {$list[$parent]['Name']}, whose network it uses, restarted and left it without a network",'docker');
-			$code = $client->restartContainer($id,self::stopTimeout($list[$id]));
+			$code = $client->restartContainer($id,self::stopTimeout($list[$id]),$sent);
 			$info = self::inspect($client,$id);
 			$error = '';
 			if (!$info) {
@@ -175,7 +175,7 @@ class NetworkDependents {
 				$error = is_string($code) ? $code : 'not restarted';
 			}
 			if ($error) my_logger("$name was not reconnected: $error",'docker');
-			$result[$id] = ['Name' => $name, 'Error' => $error, 'Started' => $code === true, 'FinishedAt' => $info['State']['FinishedAt'] ?? ''];
+			$result[$id] = ['Name' => $name, 'Error' => $error, 'Started' => $code === true, 'FinishedAt' => $sent ? ($info['State']['FinishedAt'] ?? '') : null];
 			unset($lock);
 			if ($chain && !$error) $result += static::restart($client,$id,$ready,true,$unknown);
 		}

@@ -797,6 +797,16 @@ docker_netdep_start(){
   [[ -x $DOCKER_NETDEP ]] && docker_running || return 0
   # a single command, so no copy of this script stays behind: the Docker page shows "starting up" while rc.docker runs
   nohup $DOCKER_NETDEP </dev/null &>/dev/null &
+  local PID=$! i
+  # docker_netdep_stop finds it by its PID file: wait until that is written
+  for ((i=0;i<100;i++)); do
+    [[ $(cat $DOCKER_NETDEP_RUN.pid 2>/dev/null) == "$PID" ]] && return 0
+    # ended: another one is running
+    kill -0 $PID 2>/dev/null || return 0
+    sleep 0.1
+  done
+  kill $PID
+  log "$(basename $DOCKER_NETDEP) did not start"
 }
 
 docker_netdep_stop(){
