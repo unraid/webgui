@@ -218,7 +218,7 @@ function home(source, target) {
     url: '/webGui/include/Control.php',
     type: 'POST',
     dataType: 'text',
-    data: {mode:'home',source:encodeURIComponent(dfm_htmlspecialchars(source)),target:encodeURIComponent(dfm_htmlspecialchars(target))},
+    data: {mode:'home',source:encodeURIComponent(source),target:encodeURIComponent(target)},
     success: function(e){equal = e;}
   });
   return equal;
@@ -836,7 +836,7 @@ function doAction(action, title, id) {
     return;
   case 14: // calculate occupied space
     timers.calc = setTimeout(function(){$('div.spinner.fixed').show('slow');},500);
-    $.post('/webGui/include/Control.php',{mode:'calc',source:encodeURIComponent(dfm_htmlspecialchars(source))},function(text){
+    $.post('/webGui/include/Control.php',{mode:'calc',source:encodeURIComponent(source)},function(text){
       clearTimeout(timers.calc);
       $('div.spinner.fixed').hide('slow');
       swal({title:"_(Calculate Occupied Space)_",text:text,html:true,confirmButtonText:"_(Ok)_"});
@@ -1117,7 +1117,7 @@ function doActions(action, title) {
     break;
   case 14: // calculate occupied space
     timers.calc = setTimeout(function(){$('div.spinner.fixed').show('slow');},500);
-    $.post('/webGui/include/Control.php',{mode:'calc',source:encodeURIComponent(dfm_htmlspecialchars(source.join('\n')))},function(text){
+    $.post('/webGui/include/Control.php',{mode:'calc',source:encodeURIComponent(source.join('\n'))},function(text){
       clearTimeout(timers.calc);
       $('div.spinner.fixed').hide('slow');
       swal({title:"_(Calculate Occupied Space)_",text:text,html:true,confirmButtonText:"_(Ok)_"});
