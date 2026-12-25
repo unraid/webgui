@@ -766,8 +766,7 @@ docker_container_start(){
           log "$CONTAINER: could not apply CPU isolation; not starting container"
           continue
         fi
-        OUT=$(docker start $CONTAINER 2>&1)
-        if  [[ $OUT =~ "Error:" ]]; then
+        if ! OUT=$(docker start $CONTAINER 2>&1); then
           log "$CONTAINER: $OUT" &
         else
           container_add_route $CONTAINER
