@@ -323,6 +323,8 @@ class DockerTemplates {
 		//$DockerUpdate->verbose = $this->verbose;
 		$info = DockerUtil::loadJSON($dockerManPaths['webui-info']);
 		$autoStart = array_map('var_split', @file($dockerManPaths['autostart-file'],FILE_IGNORE_NEW_LINES) ?: []);
+		$asked = []; // image => registry lookups made in this call (one, plus one retry if it failed)
+		$known = []; // images whose lookup in this call gave a status
 		foreach ($DockerClient->getDockerContainers() as $ct) {
 			$name = $ct['Name'];
 			$image = $ct['Image'];
@@ -422,8 +424,18 @@ class DockerTemplates {
 				$tmp['template'] = $this->getUserTemplate($name);
 				if ($reload) $DockerUpdate->updateUserTemplate($name);
   				if (empty($tmp['updated']) || $reload) {
-					if ($reload) $DockerUpdate->reloadUpdateStatus($image);
-					$tmp['updated'] = var_export($DockerUpdate->getUpdateStatus($image),true);
+					// Containers that share an image share its status: ask the registry once per image. If that lookup
+					// failed, the next container on the same image asks once more, as it did before, so a brief registry
+					// error does not leave every later container on the image without a status (and without the update
+					// notification) until the next check. One retry, not one per container: a registry that is down
+					// would otherwise be asked again for every container using the image.
+					if ($reload && !isset($known[$image]) && ($asked[$image] ?? 0) < 2) {
+						$DockerUpdate->reloadUpdateStatus($image);
+						$asked[$image] = ($asked[$image] ?? 0) + 1;
+					}
+					$status = $DockerUpdate->getUpdateStatus($image);
+					if ($status !== null) $known[$image] = true;
+					$tmp['updated'] = var_export($status,true);
 				}
 			}
 			//$this->debug("\n$name");
