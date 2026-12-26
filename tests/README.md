@@ -29,6 +29,14 @@ stays mounted, and Done, View Container Log, and template preview still work.
 node tests/docker-install-progress.cjs
 ```
 
+## WireGuard configuration path
+
+`php tests/wireguard-config-path.php` runs the real WireGuard handler in a
+temporary root with system commands stubbed. It checks that saving, adding,
+importing, stopping and deleting a tunnel use only that tunnel's own files, that
+links are not followed, and that an invalid tunnel name changes nothing. It does
+not need root or WireGuard.
+
 ## Docker host access
 
 Run `python3 tests/docker-host-access.py` with Bash 4 or later on `PATH`.

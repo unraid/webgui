@@ -152,7 +152,6 @@ $(function(){
 <form markdown="1" name="wgX" autocomplete="off" method="POST" action="/update.php" target="progressFrame" onsubmit="prepareSettings($(this),'wgX')">
 <input type="hidden" name="#include" value="/webGui/include/update.wireguard.php">
 <input type="hidden" name="#file" value="<?=$conf_wgX?>">
-<input type="hidden" name="#cfg" value="<?=$cfg_wgX?>">
 <input type="hidden" name="#cmd" value="update">
 <input type="hidden" name="#name" value="<?=$tower?>">
 <input type="hidden" name="#vtun" value="wgX">

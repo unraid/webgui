@@ -80,6 +80,29 @@ function validUpnpLink($link) {
 }
 
 /**
+ * Check whether a WireGuard tunnel name has the form used by the VPN manager.
+ *
+ * File paths are built from the name, so anything else must be refused.
+ *
+ * @param mixed $vtun Candidate tunnel name.
+ * @return bool Whether the name is valid.
+ */
+function validTunnelName($vtun) {
+  return is_string($vtun) && preg_match('/\Awg[0-9]+\z/', $vtun) === 1;
+}
+
+/**
+ * Check whether a tunnel file is a link, which could redirect a write elsewhere.
+ *
+ * @param string $vtun Valid tunnel name.
+ * @return bool Whether either tunnel file is a link.
+ */
+function linkedTunnel($vtun) {
+  global $etc;
+  return is_link("$etc/$vtun.conf") || is_link("$etc/$vtun.cfg");
+}
+
+/**
  * Check whether a WireGuard interface name is valid and configured.
  *
  * @param mixed $vtun Candidate WireGuard interface name.
@@ -185,7 +208,7 @@ function status($vtun) {
 
 function vtun() {
   global $etc;
-  $x = 0; while (file_exists("$etc/wg{$x}.conf")) $x++;
+  $x = 0; while (file_exists("$etc/wg{$x}.conf") || linkedTunnel("wg{$x}")) $x++;
   return "wg{$x}";
 }
 
@@ -455,6 +478,18 @@ function parseInput($vtun, &$input, &$x) {
 $default4 = '0.0.0.0/0';
 $default6 = '::/0';
 
+// refuse an unsafe target before anything is changed
+$cmd = _var($_POST,'#cmd');
+if (in_array($cmd, ['update','toggle','deltunnel','autostart'], true)) {
+  $vtun = _var($_POST,'#vtun');
+  if (!validTunnelName($vtun) || ($cmd == 'update' && linkedTunnel($vtun))) {
+    my_logger('Invalid tunnel name or linked tunnel file', 'wireguard');
+    if (!headers_sent()) http_response_code(400);
+    $save = false;
+    return;
+  }
+}
+
 switch (_var($_POST,'#cmd')) {
 case 'keypair':
   $private = exec("wg genkey");
@@ -471,10 +506,11 @@ case 'update':
   if (!exec("ip6tables -S|grep -om1 'WIREGUARD$'")) {
     exec("ip6tables -N WIREGUARD;ip6tables -A FORWARD -j WIREGUARD");
   }
-  $cfg  = _var($_POST,'#cfg');
   $wg   = _var($_POST,'#wg');
   $name = _var($_POST,'#name');
   $vtun = _var($_POST,'#vtun');
+  $file = "$etc/$vtun.conf";
+  $cfg  = "$etc/$vtun.cfg";
   $gone = explode(',',_var($_POST,'#deleted'));
   $conf = ['[Interface]'];
   $user = $peers = $var = [];
