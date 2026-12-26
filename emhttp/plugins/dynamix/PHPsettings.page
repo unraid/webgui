@@ -37,7 +37,7 @@ under normal running conditions.
 
 <form markdown="1" name="php_settings" method="POST" action="/webGui/include/PHPsettings.php" target="progressFrame" onsubmit="preset(this)">
 <input type="hidden" name="cmd" value="save">
-<input type="hidden" name="display_errors" value="<?=_var($conf,'display_errors',0)?>">
+<input type="hidden" name="display_errors" value="<?=_var($conf,'display_errors',0)?'1':'0'?>">
 
 &nbsp;
 : <div class="inline-block">
