@@ -19,3 +19,11 @@ same-value selection, keyboard selection, clean search dismissal, native form
 values, wrapping and external labels, independent instances, disable/reset,
 destroy, and repeated initialization. Each fixture and browser is closed on exit;
 no HTTP server or appliance is needed.
+
+## Network settings paths
+
+`php tests/update-network-paths.php` runs the real `update.php` in a temporary
+root. It checks that interface and WireGuard saves are accepted and written, that
+an interface save calls `netconfig`, and that other paths outside `/boot/config`
+are still rejected. `netconfig` and the WireGuard include are stubbed, so it does
+not check that settings are applied. It does not need root.
