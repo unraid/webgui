@@ -36,3 +36,11 @@ The test loads the real `rc.docker` network functions and replaces external
 commands with fixtures. It checks bridge shim ownership, driver cycles,
 cleanup failures, and the existing wireless and vhost cleanup paths.
 It does not need root or Docker.
+
+## Network settings paths
+
+`php tests/update-network-paths.php` runs the real `update.php` in a temporary
+root. It checks that interface and WireGuard saves are accepted and written, that
+an interface save calls `netconfig`, and that other paths outside `/boot/config`
+are still rejected. `netconfig` and the WireGuard include are stubbed, so it does
+not check that settings are applied. It does not need root.
