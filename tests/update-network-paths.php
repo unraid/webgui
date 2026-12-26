@@ -26,7 +26,8 @@ function post(string $root, array $post): string
 }
 
 $repo = dirname(__DIR__).'/emhttp';
-$root = realpath(sys_get_temp_dir()).'/update-network-paths-'.getmypid();
+$root = realpath(sys_get_temp_dir()).'/update-network-paths-'.bin2hex(random_bytes(8));
+check(mkdir($root, 0700), 'Could not create the temporary root.');
 register_shutdown_function(fn() => exec('rm -rf '.escapeshellarg($root)));
 
 $include = "$root/emhttp/plugins/dynamix/include";
