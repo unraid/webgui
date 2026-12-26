@@ -29,10 +29,15 @@ $start  = array_map(function($row){return strtok($row,' ');},@file('/var/lib/doc
 $custom = DockerUtil::custom();
 $subnet = DockerUtil::network($custom);
 $cpus   = DockerUtil::cpus();
-$tmpl   = $DockerTemplates->getUserTemplate($argv[1]);
-$xml    = file_get_contents($tmpl);
-
-[$cmd,$name,$repository] = xmlToCommand($tmpl);
+try {
+  $tmpl = $DockerTemplates->getUserTemplate($argv[1], requireUnique:true);
+  if (!$tmpl) throw new DockerTemplateSelectionException($argv[1].': '._('Configuration not found'));
+  [$cmd,$name,$repository] = xmlToCommand($tmpl);
+} catch (DockerTemplateValueException|DockerTemplateSelectionException $e) {
+  $message = $e instanceof DockerTemplateValueException ? dockerTemplateValueMessage($e, $argv[1]) : $e->getMessage();
+  fwrite(STDERR,$message."\n");
+  exit(1);
+}
 $old = $DockerClient->getImageID($repository);
 
 removeContainer($name,false,false);
