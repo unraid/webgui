@@ -589,7 +589,7 @@ The *minimum free space* available to allow writing to any disk belonging to the
 Set this larger than the largest file you copy to the share.
 Include units KB, MB, GB and TB as appropriate, e.g. 10MB, or enter a percentage of the share's storage size, e.g. 10%.
 If you leave it empty, 10% of the share's storage size is filled in when you click **Add Share** or **Apply**.
-The storage size is the size of the share's pool, or of its smallest array disk.
+The storage size is the size of the **Primary storage** pool, the **Secondary storage** pool if Secondary storage is a pool, or the smallest array disk the share can use if Primary storage is the array.
 
 When the share writes to a pool, the pool's own **Minimum free space** is also checked, and the larger of the two values applies.
 :end
