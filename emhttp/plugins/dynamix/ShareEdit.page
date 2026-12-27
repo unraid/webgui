@@ -933,8 +933,10 @@ function setFloor(val) {
 	return size.toString();
 }
 
-/* Converts human readable size strings, or a percentage of fullSize, to numeric kilobytes */
+/* Converts a size such as 10GB, 10G or 10GiB, or a percentage of fullSize, to numeric kilobytes.
+ * Returns null for an empty value, which means the default is used, and NaN for text that is not a size. */
 function parseDiskSize(sizeStr, fullSize) {
+	/* KB, MB, GB and up count in 1000s. */
 	const units = {
 		B: 1 / 1000,
 		KB: 1,
@@ -946,6 +948,14 @@ function parseDiskSize(sizeStr, fullSize) {
 		ZB: 1000 * 1000 * 1000 * 1000 * 1000 * 1000,
 		YB: 1000 * 1000 * 1000 * 1000 * 1000 * 1000 * 1000
 	};
+
+	/* K, M, G and up, and KiB, MiB, GiB and up, count in 1024s, as on the pool settings page. */
+	const binaryUnits = ['K', 'M', 'G', 'T', 'P', 'E', 'Z', 'Y'];
+
+	/* An empty value means the default is used. */
+	if (sizeStr.trim() === '') {
+		return null;
+	}
 
 	/* Check if the input is numeric only (assumed to be kilobytes). */
 	if (/^\d+$/.test(sizeStr)) {
@@ -962,24 +972,23 @@ function parseDiskSize(sizeStr, fullSize) {
 		return number > 0 && number <= 100 ? parseInt(fullSize * number / 100) : null;
 	}
 
-	/* Extract the numeric part and the unit. */
-	const result = sizeStr.match(/(\d+(\.\d+)?)\s*(B|KB|MB|GB|TB|PB|EB|ZB|YB)?/i);
+	/* Extract the numeric part and the unit. Anything else is not a size. */
+	const result = sizeStr.match(/^\s*(\d+(?:\.\d+)?)\s*([KMGTPEZY]?B|[KMGTPEZY](?:iB)?)?\s*$/i);
 	if (!result) {
-		return null;
+		return NaN;
 	}
 
 	/* The numeric part. */
 	const value = parseFloat(result[1]);
 
 	/* The unit part, default to KB. */
-	const unit = (result[3] || "KB").toUpperCase();
+	const unit = (result[2] || "KB").toUpperCase();
 
 	/* Calculate total kilobytes. */
 	if (unit in units) {
 		return Math.round(value * units[unit]);
-	} else {
-		return null;
 	}
+	return Math.round(value * Math.pow(1024, binaryUnits.indexOf(unit.charAt(0))));
 }
 
 /* Compose input fields. */
@@ -1117,6 +1126,18 @@ function prepareEdit() {
 		});
 		return false;
 	    }
+	}
+
+	/* Stop if the minimum free space is not a size, instead of saving the default in its place. */
+	if (Number.isNaN(parseDiskSize(form.shareFloor.value, 0))) {
+		swal({
+			title: "_(Invalid minimum free space)_",
+			text: "_(Enter a size such as 10GB or 10G, a percentage such as 10%, or leave it empty)_",
+			type: 'error',
+			html: true,
+			confirmButtonText: "_(Ok)_"
+		});
+		return false;
 	}
 
 	/* Update settings. */
