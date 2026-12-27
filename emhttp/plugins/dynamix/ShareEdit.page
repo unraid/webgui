@@ -1134,8 +1134,11 @@ function prepareEdit() {
 	    }
 	}
 
-	/* Stop if the minimum free space is not a size, instead of saving the default in its place. */
-	if (Number.isNaN(parseDiskSize(form.shareFloor.value, 0))) {
+	/* Stop if the minimum free space is not a size, instead of saving the default in its place.
+	 * Delete does not save it, and its cleanup request has already started, so it is not checked. */
+	const editButton = document.getElementById('cmdEditShare');
+	const deleting = editButton && editButton.value === 'Delete';
+	if (!deleting && Number.isNaN(parseDiskSize(form.shareFloor.value, 0))) {
 		swal({
 			title: "_(Invalid minimum free space)_",
 			text: "_(Enter a size such as 10GB or 10G, a percentage such as 10%, or leave it empty)_",
