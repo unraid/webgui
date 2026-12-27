@@ -242,6 +242,10 @@ function setFloor() {
   } else {
     var base = unit.length==2 ? 1000 : (unit.length==1 ? 1024 : 0);
     number = base>0 ? Math.round(number * Math.pow(base,(units.indexOf(unit.toUpperCase().replace('B',''))||0))) : size;
+    if (number===0 && parseInt(full * 0.1)>0) { // a size that rounds to 0 gets the default, like an entered 0
+      number = parseInt(full * 0.1);
+      $.cookie('autosize-<?=$tag?>','1',{expires:365});
+    }
   }
   $('#shareFloor').val(isNaN(number) ? '' : number);
 }
