@@ -74,7 +74,7 @@ const poolCases = [
 for (const [input, expected] of poolCases) {
   assert.equal(poolFloor(input), expected, `pool page reads ${JSON.stringify(input)}`);
 }
-for (const input of ['10', '50K', '2M', '50G', '50GiB', '1T', '50GB', '1.5TB', '10%']) {
+for (const input of ['10', '50K', '2M', '50G', '50GiB', '0.1G', '0.1GiB', '1T', '50GB', '1.5TB', '1,5 GB', '10%']) {
   assert.equal(Number(poolFloor(input)), share.parseDiskSize(input, fullSize), `both pages read ${JSON.stringify(input)} the same way`);
 }
 
@@ -98,12 +98,13 @@ const expectedShown = {
   ', ': ['999 KB', '1 MB', '1 GB', '1,5 GB', '52,4 GB', '1 TB'],
 };
 for (const [number, expected] of Object.entries(expectedShown)) {
+  const readBack = { share: (value) => share.parseDiskSize(value, fullSize), pool: (value) => Number(poolFloor(value)) };
   for (const [name, source] of [['share', sharePage], ['pool', poolPage]]) {
     const text = shown(source, saved, number);
     assert.deepEqual(text, expected, `${name} page shows saved values with number format ${JSON.stringify(number)}`);
     text.forEach((value, index) => {
-      const again = share.parseDiskSize(value, fullSize);
-      assert.ok(Math.abs(again - saved[index]) / saved[index] < 0.05, `${value} reads back close to ${saved[index]}`);
+      const again = readBack[name](value);
+      assert.ok(Math.abs(again - saved[index]) / saved[index] < 0.05, `${name} page reads ${value} back close to ${saved[index]}`);
     });
   }
 }
