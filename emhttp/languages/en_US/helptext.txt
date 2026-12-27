@@ -464,8 +464,20 @@ The selected pool is available for user shares.
 :end
 
 :info_free_space_help:
-This defines a "floor" for the amount of free space remaining in the volume.
-If the free space becomes less than this value, then new files written via user shares will fail with "not enough space" error.
+This defines a "floor" for the amount of free space remaining on this pool.
+When the free space drops below this value, new files and folders written via user shares are no longer created on this pool:
+
+* If the share's **Secondary storage** is the array, they are created on the array instead.
+* If the share's **Secondary storage** is another pool, they are created on that pool instead. If that pool is also below its own minimum free space, the write fails.
+* If the share has no **Secondary storage**, the write fails with a "not enough space" error.
+* Shares with *Exclusive access*, and files written directly to /mnt/*pool*, ignore this setting.
+
+The share's own **Minimum free space** is also checked, so the larger of the two values applies.
+Files that already exist on the pool can still grow.
+
+Set this to more than the largest file you write to the pool.
+If you leave it empty, 10% of the pool size is filled in when you click **Apply**, provided the pool has been mounted since the server started.
+This setting can only be changed while the array is stopped.
 
 Enter a numeric value with one of these suffixes:
 
