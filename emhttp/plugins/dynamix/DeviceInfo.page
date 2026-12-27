@@ -231,7 +231,7 @@ function setFloor() {
     size = val;
     $.removeCookie('autosize-<?=$tag?>');
   }
-  var unit = size.replace(/[0-9.,\s]/g,'');
+  var unit = size.replace(/[0-9.,\s]/g,'').replace(/^([KMGTPEZY])iB$/i,'$1'); // KiB, MiB, GiB... count in 1024s, like K, M, G...
   if (unit=='%') {
     number = (number > 0 && number <= 100) ? parseInt(full * number / 100) : '';
   } else {
