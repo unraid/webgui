@@ -146,6 +146,12 @@ function presetSpace($val) {
 	$units = ['KB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB'];
 	$base = $val > 0 ? floor(log($val, 1000)) : 0;
 	$formattedSize = round($val / pow(1000, $base), 1);
+
+	/* A value that rounds up to 1000 is shown in the next unit, so it never needs a thousands separator. */
+	if ($formattedSize >= 1000 && $base < count($units) - 1) {
+		$base++;
+		$formattedSize = round($val / pow(1000, $base), 1);
+	}
 	$unit = _var($units, $base);
 
 	/* Get number format settings */
