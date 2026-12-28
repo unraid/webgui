@@ -326,7 +326,13 @@ function check_usage(&$disk,$used,$text,$info) {
 // check array devices
 foreach ($disks as $disk) {
   $name   = _var($disk,'name');
-  if ($name=='flash' || substr(_var($disk,'status'),-3)=='_NP') continue;
+  if ($name=='flash') {
+    // boot drive: report the critical level only, a small drive is above the warning level in normal use
+    $disk['warning'] = 0;
+    check_usage($disk,_var($disk,'fsSize',0)>0?100-round(100*_var($disk,'fsFree',0)/$disk['fsSize']):-1,'Boot drive',_var($disk,'id')." ("._var($disk,'device').")");
+    continue;
+  }
+  if (substr(_var($disk,'status'),-3)=='_NP') continue;
   $named  = no_tilde($name);
   $text   = my_disk($name).(in_array($name,$pools)||$name=='parity'?' disk':'');
   $device = _var($disk,'device');
