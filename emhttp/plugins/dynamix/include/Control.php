@@ -261,6 +261,12 @@ case 'stop':
 case 'calc':
   extract(parse_plugin_cfg('dynamix',true));
   $source = explode("\n",rawurldecode($_POST['source'] ?? ''));
+  $missing = array_filter($source,function($path) {
+    $file = validname($path);
+    return $file==='' || (!file_exists($file) && !is_link($file));
+  });
+  // the answer is shown as HTML, names are plain text
+  if ($missing) die(_('Not found').': '.htmlspecialchars(implode(', ',array_map('basename',$missing))));
   [$null,$root,$main,$rest] = my_explode('/',$source[0],4);
   if ($root=='mnt' && in_array($main,['user','user0'])) {
     $disks = parse_ini_file('state/disks.ini',true);
@@ -274,13 +280,16 @@ case 'calc':
     }
   }
   natcasesort($loc);
-  $awk = "awk 'BEGIN{ORS=\" \"}/Number of files|Total file size/{if(\$5==\"(reg:\")print \$4,\$8;if(\$5==\"(dir:\")print \$4,\$6;if(\$3==\"size:\")print \$4}'";
-  [$files,$dirs,$size] = explode(' ',str_replace([',',')'],'',exec("rsync --stats -naI ".quoted($source)." /var/tmp 2>/dev/null|$awk")));
+  // rsync lists only the types it found, so read the number of folders by its label
+  $awk = "awk 'BEGIN{ORS=\" \"}/^Number of files:/{dirs=0;for(i=5;i<NF;i++)if(\$i~/^\\(?dir:$/)dirs=\$(i+1);print \$4,dirs}/^Total file size:/{print \$4}'";
+  [$files,$dirs,$size] = array_pad(explode(' ',str_replace([',',')'],'',(string)exec("rsync --stats -naI ".quoted($source)." /var/tmp 2>/dev/null|$awk"))),3,'');
+  // no statistics, for example when the selection is too long for one command
+  if (!is_numeric($files) || !is_numeric($size)) die(_('Calculation failed'));
   $dirs = $dirs ?: 0;
   $files -= $dirs;
   $calc   = [];
-  $calc[] = _('Name').": ".implode(', ',array_map('basename',$source));
-  $calc[] = _('Location').": ".implode(', ',array_unique($loc));
+  $calc[] = _('Name').": ".htmlspecialchars(implode(', ',array_map('basename',$source)));
+  $calc[] = _('Location').": ".htmlspecialchars(implode(', ',array_unique($loc)));
   $calc[] = _('Last modified').': '.my_age(max(array_map('filemtime',$source)));
   $calc[] = _('Total occupied space').": ".my_scale($size,$unit)." $unit";
   $calc[] = sprintf(_("in %s folder".($dirs==1?'':'s')." and %s file".($files==1?'':'s')),my_number($dirs),my_number($files));
