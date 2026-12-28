@@ -323,6 +323,29 @@ function check_usage(&$disk,$used,$text,$info) {
   }
 }
 
+// same reasons as shown on the Main page
+function array_stopped_reason() {
+  global $var;
+  switch (_var($var,'configValid')) {
+    case 'error':       return "Invalid, missing or expired registration key";
+    case 'invalid':     return "Too many attached devices for the registration key";
+    case 'ineligible':  return "Ineligible to run this version of Unraid OS";
+    case 'nokeyserver': return "Cannot contact key-server";
+    case 'withdrawn':   return "This Unraid OS release has been withdrawn";
+  }
+  switch (_var($var,'mdState')) {
+    case 'DISABLE_DISK':                 return "Missing disk";
+    case 'RECON_DISK':                   return "Replacement disk installed";
+    case 'SWAP_DSBL':                    return "Upgrading disk/swapping parity";
+    case 'ERROR:INVALID_EXPANSION':      return "Invalid expansion";
+    case 'ERROR:NEW_DISK_TOO_SMALL':     return "Replacement disk is too small";
+    case 'ERROR:PARITY_NOT_BIGGEST':     return "Disk in parity slot is not biggest";
+    case 'ERROR:TOO_MANY_MISSING_DISKS': return "Too many wrong and/or missing disks";
+    case 'ERROR:NO_DATA_DISKS':          return "No data disks";
+  }
+  return "See the Main page";
+}
+
 // check array devices
 foreach ($disks as $disk) {
   $name   = _var($disk,'name');
@@ -464,6 +487,29 @@ if ($var['mdResyncPos']) {
 
 		unset($saved[$item][$name]);
 	}
+}
+
+// check if the array stays stopped after boot although it is set to start automatically
+// this file is gone after a reboot, it holds the uptime at the first check and then the outcome
+$file  = "/var/local/emhttp/array.autostart";
+$last  = trim((string)@file_get_contents($file));
+$state = _var($var,'fsState');
+if ($state=='Started' || $state=='Stopping') {
+  // the array was started, from now on it is only stopped by the user
+  if ($last!='started' && file_put_contents($file,'started')!==false && $last=='alerted') {
+    exec("$notify -l '/Main' -e \"Unraid array start\" -s ".escapeshellarg("Notice [$server] - array is started")." -d \"Array operation\" 2>/dev/null");
+  }
+} elseif ($state=='Stopped') {
+  $uptime = (int)@file_get_contents('/proc/uptime');
+  if ($last==='') {
+    // no automatic start expected in safe mode or before the first configuration
+    $wait = _var($var,'startArray')=='yes' && _var($var,'safeMode')!='yes' && !in_array(_var($var,'mdState'),['NEW_ARRAY','ERROR:NO_DEVICES']);
+    file_put_contents($file,$wait ? $uptime : 'off');
+  } elseif (is_numeric($last) && $uptime-$last>=300) {
+    if (file_put_contents($file,'alerted')!==false) {
+      exec("$notify -l '/Main' -e \"Unraid array start\" -s ".escapeshellarg("Alert [$server] - array did not start after boot")." -d ".escapeshellarg(array_stopped_reason())." -i \"alert\" 2>/dev/null");
+    }
+  }
 }
 
 // check read-write status of Boot drive
