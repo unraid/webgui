@@ -49,9 +49,18 @@ function write_log($string) {
   @flush();
 }
 
-function resolve_update_file_path($file) {
+function resolve_update_file_path($file, $include = null) {
   if (!is_string($file) || $file === '' || str_contains($file, "\0") || str_contains($file, '\\')) {
     return false;
+  }
+
+  // Runtime input for netconfig, which generates /boot/config/network.cfg from it.
+  if ($file === '/var/local/emhttp/network.ini' && $include === '/webGui/include/update.ethernet.php') {
+    return is_link($file) ? false : $file;
+  }
+  // rc.wireguard links /etc/wireguard to the boot device; without that link the save would not persist.
+  if (preg_match('#^/etc/wireguard/wg[0-9]+\.conf$#D', $file)) {
+    return realpath('/etc/wireguard') !== '/boot/config/wireguard' || is_link($file) ? false : $file;
   }
 
   if ($file[0] !== '/') $file = "/boot/config/plugins/$file";
@@ -74,7 +83,7 @@ function resolve_update_file_path($file) {
 // Validate before streaming the update response; encryption does not write #file.
 $encryptionUpdate = ($_POST['#file'] ?? null) === '' && ($_POST['#include'] ?? null) === '/webGui/include/update.encryption.php';
 if (isset($_POST['#file']) && !$encryptionUpdate) {
-  $validatedFile = resolve_update_file_path($_POST['#file']);
+  $validatedFile = resolve_update_file_path($_POST['#file'], $_POST['#include'] ?? null);
   if ($validatedFile === false) {
     http_response_code(400);
     syslog(LOG_INFO, 'Invalid #file path');
