@@ -10,6 +10,10 @@ function emhttp_command($cmd) {
 }
 
 $error = !empty($argv[1]) ? emhttp_command($argv[1]) : '';
+if ($error === false) {
+  fwrite(STDERR, "Could not reach emhttpd.\n");
+  exit(1);
+}
 if ($error) {
   echo "$error\n";
   exit(1);
