@@ -118,6 +118,7 @@ listen(){
 
 # create redirect server blocks
 redirect(){
+  local target
   T='    '
   if check && [[ -n $BIND ]]; then
     URL=$1
@@ -142,10 +143,16 @@ redirect(){
         [[ $TAG == 4 && $(ipv $ADDR) == 4 ]] && HOST="$ADDR"
         [[ $TAG == 6 && $(ipv $ADDR) == 6 ]] && HOST="[$ADDR]"
         if [[ -n $HOST ]]; then
+          target=$(fqdn "$ADDR")
+          # Use the LAN IPv6 name when this address has no CA-signed TLS route.
+          if [[ $TAG == 6 && " $BIND " == *" $LANIP6 "* &&
+                " ${SERVER_NAMES[*]} " != *" $target "* ]]; then
+            target=$LANFQDN6
+          fi
           echo "server {"
           echo "${T}listen $HOST:$*; # $(show $ADDR)"
           echo "${T}add_header Content-Security-Policy \"frame-ancestors 'self' $NGINX_CUSTOMFA\";"
-          echo "${T}return 302 https://$(fqdn $ADDR)$PORTSSL_URL\$request_uri;"
+          echo "${T}return 302 https://$target$PORTSSL_URL\$request_uri;"
           echo "}"
         fi
       done
