@@ -45,6 +45,64 @@ class KeyInstaller
         }
     }
 
+    private function writeKey(string $url, string $keyFile): array
+    {
+        $directory = realpath('/boot/config');
+        if (!$directory) {
+            return [500, ['error' => _('Could not locate the key file directory')]];
+        }
+        $keyPath = "$directory/$keyFile";
+        $lock = @fopen('/var/lock/unraid-key-install.lock', 'c');
+        if (!$lock) {
+            return [500, ['error' => _('Could not lock key installation')]];
+        }
+        $staged = $backup = false;
+        try {
+            if (!flock($lock, LOCK_EX | LOCK_NB)) {
+                return [409, ['error' => _('Another key installation is running')]];
+            }
+            $staged = tempnam($directory, '.key-install-');
+            if (!$staged || dirname($staged) !== $directory) {
+                return [500, ['error' => _('Could not stage the key file')]];
+            }
+            exec('/usr/bin/wget -q -O '.escapeshellarg($staged).' '.escapeshellarg($url), $output, $status);
+            clearstatcache(true, $staged);
+            if ($status !== 0 || !filesize($staged)) {
+                return [406, ['error' => _('Could not download the key file')]];
+            }
+            if (is_file($keyPath)) {
+                $backup = tempnam($directory, '.key-backup-');
+                if (!$backup || dirname($backup) !== $directory || !copy($keyPath, $backup)) {
+                    return [500, ['error' => _('Could not back up the installed key')]];
+                }
+            }
+            if (!rename($staged, $keyPath)) {
+                return [500, ['error' => _('Could not install the key file')]];
+            }
+            $staged = false;
+            $status = 1;
+            exec('emcmd '.escapeshellarg('checkRegistration=Apply'), $output, $status);
+            if ($status !== 0) {
+                $restored = $backup ? rename($backup, $keyPath) : unlink($keyPath);
+                if (!$restored) {
+                    if ($backup) {
+                        error_log('Key installation rollback needs the backup at '.$backup);
+                        $backup = false;
+                    }
+                    return [500, ['error' => _('Could not restore the previous key state')]];
+                }
+                $backup = false;
+                exec('emcmd '.escapeshellarg('checkRegistration=Apply'), $output, $status);
+                return [500, ['error' => _('Could not reload registration for the new key')]];
+            }
+            return [200, ['status' => 'success', 'message' => _('Key installed')]];
+        } finally {
+            if ($staged) @unlink($staged);
+            if ($backup) @unlink($backup);
+            fclose($lock);
+        }
+    }
+
     public function installKey($keyUrl = null): string
     {
         try {
@@ -55,25 +113,14 @@ class KeyInstaller
                 function _($text) {return $text;}
             }
 
-            if ($host && in_array($host, ['keys.lime-technology.com', 'lime-technology.com'])) {
-                $keyFile = basename($url);
-                exec("/usr/bin/wget -q -O " . escapeshellarg("/boot/config/$keyFile") . " " . escapeshellarg($url), $output, $returnVar);
-
-                if ($returnVar === 0) {
-                    exec('emcmd '.escapeshellarg('checkRegistration=Apply'));
-                    return $this->responseComplete(200, [
-                        'status' => 'success',
-                        'message' => _('Key installed'),
-                    ]);
-                } else {
-                    @unlink(escapeshellarg("/boot/config/$keyFile"));
-                    return $this->responseComplete(406, ['error' => _('download error') . " $returnVar"]);
-                }
-            } else {
-                return $this->responseComplete(406, ['error' => _('bad or missing key file') . ": $url"]);
+            $keyFile = basename(parse_url($url, PHP_URL_PATH) ?? '');
+            if (!in_array($host, ['keys.lime-technology.com', 'lime-technology.com'], true) ||
+                !preg_match('/\.(?:un)?key$/iD', $keyFile)) {
+                return $this->responseComplete(406, ['error' => _('Bad or missing key file')]);
             }
+            return $this->responseComplete(...$this->writeKey($url, $keyFile));
         } catch (Exception $e) {
-            return $this->responseComplete(500, ['error' => _('installation failed') . ": " . $e->getMessage()]);
+            return $this->responseComplete(500, ['error' => _('Key installation failed')]);
         }
     }
 }
