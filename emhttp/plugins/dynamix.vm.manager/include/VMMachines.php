@@ -72,7 +72,7 @@ foreach ($vms as $vm) {
   $id = $lv->domain_get_id($res) ?: '-';
   $autostart = $lv->domain_get_autostart($res) ? 'checked' : '';
   $state = $lv->domain_state_translate($dom['state']);
-  $icon = (string)$lv->domain_get_icon_url($res);
+  $icon = theme_icon((string)$lv->domain_get_icon_url($res));
   $iconHtml = vm_manager_escape_html($icon);
   $image = substr($icon,-4)=='.png' ? "<img src='$iconHtml' class='img'>" : (substr($icon,0,5)=='icon-' ? "<i class='$iconHtml img'></i>" : "<i class='fa fa-$iconHtml img'></i>");
   $arrConfig = domain_to_config($uuid);
