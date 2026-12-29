@@ -937,12 +937,66 @@ class DockerClient {
 		return $status === 0;
 	}
 
-	public function startContainer($id) {
+	public function startContainer($id, &$error=null) {
 		if (!$this->prepareContainerCpuIsolation($id)) return _('Could not apply CPU isolation');
-		$this->getDockerJSON("/containers/$id/start", 'POST', $code);
+		$data = $this->getDockerJSON("/containers/$id/start", 'POST', $code);
+		// Docker explains a refused start in the "message" of its JSON reply, the status code alone does not
+		if ($code !== true) $error = $data['message'] ?? null;
 		$this->flushCache($this::$containersCache);
 		addRoute($id); // add route for remote WireGuard access
 		return $code;
+	}
+
+	// HTTP status number behind a code returned by getDockerJSON(): "Error code NNN" or a reverse lookup in $codes (its values are unique)
+	public function statusNumber($code) {
+		if (!is_string($code)) return '';
+		if (preg_match('/^Error code (\d+)$/', $code, $num)) return $num[1];
+		$num = array_search($code, $this::$codes, true);
+		return $num === false ? '' : (string)$num;
+	}
+
+	// Text for the error dialog after a failed start: Docker's own message, HTML escaped, plus a hint for the common causes,
+	// and the HTTP status as last line. Without a message from Docker the code text is shown as before.
+	public function startErrorText($id, $message, $code) {
+		$num  = $this->statusNumber($code);
+		$last = $num !== '' ? '<br><br>'.htmlspecialchars(sprintf(_('Docker error %s'), $num)) : '';
+		if (!$message) {
+			// "Error code NNN" already names the number
+			return htmlspecialchars($code).($code == "Error code $num" ? '' : $last);
+		}
+		$hint = '';
+		$ip   = '';
+		// Each hint matches Docker's own text from its start: the message can also quote a path or name of the container,
+		// which may hold any words. Newer Docker versions put a prefix before networking errors.
+		$pre = '^(?:failed to set up container networking: )?';
+		$ext = $pre.'driver failed programming external connectivity on endpoint \S+ \(\w+\): ';
+		// "Bind for ::1:PORT failed" (held by a container), "failed to bind host port [::1]:PORT/tcp" (held by a service of the host)
+		if (preg_match("/{$ext}Bind for \S+:(\d+) failed: port is already allocated/", $message, $port) || preg_match("/{$ext}failed to bind (?:host )?port (?:for )?(?:\[[^\]]*\]|[^\s:\[]*):(\d+)\S*: address already in use/", $message, $port)) {
+			$hint = sprintf(_('Another container or service already uses host port %s. Stop it or change the port in the settings of this container'), $port[1]);
+		} elseif (preg_match("/{$pre}Address already in use$/", $message)) {
+			// Capital A: a taken IP address (a taken port says "address already in use"). Docker's message does not name the address: check each fixed IP of the container for a holder on that network,
+			// and name an address only when another container is found to hold it
+			$holder = '';
+			$ct     = $this->getContainerDetails($id);
+			foreach ($ct['NetworkSettings']['Networks'] ?? [] as $net => $vals) {
+				$fixed = $vals['IPAMConfig']['IPv4Address'] ?? '';
+				if ($fixed == '') continue;
+				foreach ($this->getDockerContainers() as $other) {
+					if ($other['Id'] == $this->extractID($ct['Id'] ?? '')) continue;
+					if (($other['Networks'][$net]['IPAddress'] ?? '') == $fixed) {$holder = $other['Name']; $ip = $fixed; break 2;}
+				}
+			}
+			if ($holder) $hint = sprintf(_('Container %s already uses IP address %s. Stop it or give this container a different IP address in its settings'), $holder, $ip);
+			else $hint = _('A fixed IP address of this container is already in use. Check the network settings of this container');
+		} elseif (preg_match('/^error gathering device information while adding custom device "/', $message)) {
+			$hint = _('Check that the device exists, or remove it from the settings of this container');
+		} elseif (preg_match('/^invalid mount config for type "bind": bind source path does not exist: /', $message)) {
+			$hint = _('Check that the path exists, or correct it in the settings of this container');
+		} elseif (preg_match("/{$pre}network .+ not found$/", $message)) {
+			$hint = _('Check that the network exists, or select another network in the settings of this container');
+		}
+		$text = htmlspecialchars($message);
+		return ($hint ? $text.'<br><br>'.htmlspecialchars($hint).'.' : $text).$last;
 	}
 
 	public function pauseContainer($id) {
