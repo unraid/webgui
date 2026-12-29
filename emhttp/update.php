@@ -52,9 +52,18 @@ function write_log($string) {
   @flush();
 }
 
-function resolve_update_file_path($file) {
+function resolve_update_file_path($file, $include = null) {
   if (!is_string($file) || $file === '' || str_contains($file, "\0") || str_contains($file, '\\')) {
     return false;
+  }
+
+  // Runtime input for netconfig, which generates /boot/config/network.cfg from it.
+  if ($file === '/var/local/emhttp/network.ini' && $include === '/webGui/include/update.ethernet.php') {
+    return is_link($file) ? false : $file;
+  }
+  // rc.wireguard links /etc/wireguard to the boot device; without that link the save would not persist.
+  if (preg_match('#^/etc/wireguard/wg[0-9]+\.conf$#D', $file)) {
+    return realpath('/etc/wireguard') !== '/boot/config/wireguard' || is_link($file) ? false : $file;
   }
 
   if ($file[0] !== '/') $file = "/boot/config/plugins/$file";
@@ -78,7 +87,7 @@ $requestedFile = $_POST['#file'] ?? null;
 $encryptionKeyAction = $requestedFile === '' && ($_POST['#include'] ?? null) === '/webGui/include/update.encryption.php';
 $file = null;
 if ($requestedFile !== null && !$encryptionKeyAction) {
-  $file = resolve_update_file_path($requestedFile);
+  $file = resolve_update_file_path($requestedFile, $_POST['#include'] ?? null);
   if ($file === false) {
     http_response_code(400);
     syslog(LOG_INFO, 'Invalid #file path');
