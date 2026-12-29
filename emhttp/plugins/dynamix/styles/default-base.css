@@ -2060,12 +2060,12 @@ label.checkbox input:disabled ~ .checkmark {
 .sweet-alert.nchan {
     display: flex !important;
     flex-direction: column;
-    /* user-resizable width: drag the right-edge grip to widen. The chosen width
+    /* user-resizable width: drag the right-edge grip to resize. The chosen width
        is stored per browser in localStorage and re-applied via --nchan-sheet-width
        (see applyNchanSheetWidth / ensureNchanResizer in BodyInlineJS), shared by
-       every .nchan sheet. The default follows the viewport from 60rem to
-       100rem, and the outer cap always keeps it inside the viewport. */
-    width: min(var(--nchan-sheet-width, clamp(60rem, 70vw, 100rem)), 90vw);
+       every .nchan sheet. The default is 90vw (the resize maximum), and the
+       outer cap always keeps it inside the viewport. */
+    width: min(var(--nchan-sheet-width, 90vw), 90vw);
     height: 75vh;          /* fixed (overrides swal's @media 95vh) so the log scrolls in place and the Dismiss button never moves; scales with the viewport */
     max-height: 85vh;
     margin: 0;

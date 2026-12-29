@@ -395,9 +395,7 @@ pre#swaltext {
 .sweet-alert.nchan {
   display: flex !important; /* override the default display: block added by jquery swal show / hide */
   flex-direction: column;
-  width: 95vw;
-  max-width: 1200px;
-  height: 95vh;
+  max-width: none; /* lift the base .sweet-alert 60rem cap; width (90vw cap) and height come from default-base.css */
 
   h2 {
     margin: -2rem -2rem 0; /* offset the padding of the parent */
