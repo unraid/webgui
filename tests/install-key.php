@@ -20,7 +20,7 @@ function unscript(string $value): string {
 
 // Only the fixture writes files or simulates a registration reload.
 function exec(string $command, &$output = null, &$status = null): void {
-    global $download, $registration, $target, $originalAtDownload, $activationContents;
+    global $download, $registration, $target, $originalAtDownload, $activationContents, $emcmdDocroot;
     if (str_starts_with($command, '/usr/bin/wget ')) {
         if (!preg_match("/ -O '([^']+)' /", $command, $parts)) {
             throw new \RuntimeException('No download destination.');
@@ -32,7 +32,13 @@ function exec(string $command, &$output = null, &$status = null): void {
     }
     if ($command === "emcmd 'checkRegistration=Apply'") {
         $activationContents[] = file_exists($target) ? file_get_contents($target) : null;
-        $status = array_shift($registration) ?? 0;
+        $reply = array_shift($registration) ?? '';
+        $script = dirname(__DIR__).'/emhttp/plugins/dynamix/scripts/emcmd';
+        $runner = '$docroot = $argv[1]; $fixtureReply = json_decode($argv[2], true);'
+            .' $argv[1] = "checkRegistration=Apply"; require $argv[3];';
+        \exec(escapeshellarg(PHP_BINARY).' -r '.escapeshellarg($runner)
+            .' '.escapeshellarg($emcmdDocroot).' '.escapeshellarg(json_encode($reply)).' '.escapeshellarg($script)
+            .' 2>&1', $output, $status);
         return;
     }
     throw new \RuntimeException('Unexpected command.');
@@ -43,12 +49,17 @@ function expect(bool $condition, string $message): void {
 }
 
 $target = $directory.'/Lifetime.key';
+$emcmdDocroot = $directory.'/emcmd';
+$emcmdIncludes = $emcmdDocroot.'/webGui/include';
 $url = 'https://keys.lime-technology.com/unraid/fixture/Lifetime.key';
 $_SERVER['REQUEST_METHOD'] = 'CLI';
 $_GET = [];
 $installer = new KeyInstaller();
 $run = static fn () => json_decode($installer->installKey($url), true, flags: JSON_THROW_ON_ERROR);
 try {
+    mkdir($emcmdIncludes, 0700, true);
+    file_put_contents($emcmdIncludes.'/publish.php',
+        '<?php function curl_socket($socket, $url, $message) { return $GLOBALS["fixtureReply"]; }');
     foreach (['network-error', 'empty'] as $download) {
         file_put_contents($target, 'existing key');
         $activationContents = [];
@@ -62,7 +73,7 @@ try {
     file_put_contents($target, 'existing key');
     $download = 'replacement key';
     $activationContents = [];
-    $registration = [1, 0];
+    $registration = [false, ''];
     $result = $run();
     expect(isset($result['error']), 'A registration failure must not report success.');
     expect(file_get_contents($target) === 'existing key', 'Registration failure must restore the prior key.');
@@ -70,14 +81,14 @@ try {
 
     unlink($target);
     $activationContents = [];
-    $registration = [1, 0];
+    $registration = ['Registration rejected', ''];
     $result = $run();
     expect(isset($result['error']) && !file_exists($target), 'Roll back a failed first install.');
     expect($activationContents === ['replacement key', null], 'Reapply the prior keyless state after rollback.');
 
     file_put_contents($target, 'existing key');
     $activationContents = [];
-    $registration = [0];
+    $registration = [''];
     $result = $run();
     expect(($result['status'] ?? '') === 'success', 'A confirmed installation must succeed.');
     expect($originalAtDownload === 'existing key', 'The prior key must remain available while downloading.');
@@ -93,9 +104,13 @@ try {
     } finally {
         fclose($lock);
     }
-    expect(count(scandir($directory)) === 4, 'Temporary license files must be cleaned up.');
+    expect(count(scandir($directory)) === 5, 'Temporary license files must be cleaned up.');
     echo "Install key failure and success tests passed.\n";
 } finally {
+    unlink($emcmdIncludes.'/publish.php');
+    rmdir($emcmdIncludes);
+    rmdir(dirname($emcmdIncludes));
+    rmdir($emcmdDocroot);
     foreach (glob($directory.'/*', GLOB_NOSORT) as $file) unlink($file);
     rmdir($directory);
 }
