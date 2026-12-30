@@ -54,12 +54,12 @@ if [[ -r $IDENT ]]; then
   done
   if [[ -z $IDENT_DATA ]]; then
     case "$1" in
-      start|restart|reload)
-        logger -t rc.nginx "Aborting $1: $IDENT returned empty content"
-        exit 1
+      stop|term)
+        logger -t rc.nginx "Warning during $1: $IDENT returned empty content"
         ;;
       *)
-        logger -t rc.nginx "Warning during ${1:-invocation}: $IDENT returned empty content"
+        logger -t rc.nginx "Aborting ${1:-invocation}: $IDENT returned empty content"
+        exit 1
         ;;
     esac
   fi
