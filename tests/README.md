@@ -44,3 +44,11 @@ root. It checks that interface and WireGuard saves are accepted and written, tha
 an interface save calls `netconfig`, and that other paths outside `/boot/config`
 are still rejected. `netconfig` and the WireGuard include are stubbed, so it does
 not check that settings are applied. It does not need root.
+
+## Ports in use
+
+`php tests/ports-in-use.php` runs the port listing from `ManagementAccess.page`
+and `SyslogSettings.page` with `pgrep` and `lsof` stubbed. It checks that both
+pages print only port numbers when `$output` already holds a process list, that a
+used port is still recognized, and that the layout clears its own list. It
+needs Node.js. It does not need root.
