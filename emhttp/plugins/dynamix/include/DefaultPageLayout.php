@@ -88,6 +88,7 @@ if (count($pages)) {
         foreach ($output as $line) {
             foreach (explode(' ', $line) as $arg) $alive[$arg] = true;
         }
+        unset($output); // pages are evaluated in this scope
         foreach ($running as $row) {
             $script = explode(':', $row, 2)[0];
             if (!isset($alive["$docroot/$script"])) {

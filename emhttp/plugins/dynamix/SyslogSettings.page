@@ -24,6 +24,7 @@ function plain($ip)
 }
 // Get ports in use
 $portsInUse = [];
+$output = [];
 exec("lsof -Pni|awk '/LISTEN/ && \$9!~/127.0.0.1/ && \$9!~/\\[::1\\]/{print \$9}'|sort -u", $output);
 
 $ethX = 'eth0';
@@ -32,8 +33,9 @@ $bind = _var($var, 'BIND_MGT') == 'yes';
 $list = ['*',$addr];
 
 foreach ($output as $line) {
-    [$ip, $port] = my_explode(':', $line);
-    if (!in_array($port, $portsInUse) && (!$bind || in_array(plain($ip), $list))) {
+    [$ip, $port] = my_explode($line[0] == '[' ? ']:' : ':', $line);
+    $port = (int)$port;
+    if ($port && !in_array($port, $portsInUse) && (!$bind || in_array(plain($ip), $list))) {
         $portsInUse[] = $port;
     }
 }
@@ -51,7 +53,7 @@ $(function(){
   logOptions(document.syslog.log_rotation.value);
 });
 function validatePort(form) {
-  var portsInUse = JSON.parse('<?=json_encode($portsInUse)?>');
+  var portsInUse = <?=json_encode($portsInUse)?>;
   var currentPort = "<?=(_var($syslog, 'local_server') && _var($syslog, 'server_protocol') != 'udp') ? _var($syslog, 'server_port', 514) : 514?>";
   var port = $(form).find('input[name="server_port"]');
   var remotePort = $(form).find('input[name="remote_port"]');
@@ -61,7 +63,7 @@ function validatePort(form) {
   remotePort.val(parseInt(remotePort.val()));
   var newport = port.val();
   if (newport != currentPort && protocol != "udp" && $(form).find('select[name="local_server"]').val()) {
-    if (portsInUse.includes(newport)) {
+    if (portsInUse.includes(parseInt(newport))) {
       swal({title:'_(Port already in use)_',text:sprintf('_(Port %s is already in use by other services)_',newport),type:'error',showCancelButton:false,confirmButtonText:"_(OK)_"});
       return;
     }
