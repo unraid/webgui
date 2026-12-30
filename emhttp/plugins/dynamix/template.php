@@ -9,8 +9,14 @@
  * The above copyright notice and this permission notice shall be included in
  * all copies or substantial portions of the Software.
  */
-?>
-<?
+// Keep the page layout buffered until the Docker editor can set a Save conflict status.
+if (($_POST['dryRun'] ?? '') === 'true' && isset($_POST['contName']) &&
+    (isset($_POST['templateRevisionPath']) || isset($_POST['templateRevisionHash']) ||
+        ($_POST['confirmTemplateRepair'] ?? '') === 'yes')) {
+  $editorPage = basename((string)parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH));
+  if ($editorPage === 'AddContainer' || $editorPage === 'UpdateContainer') ob_start();
+}
+
 // Keep $_SESSION to store language selection
 session_start();
 

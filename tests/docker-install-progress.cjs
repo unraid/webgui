@@ -1,6 +1,7 @@
 /* Copyright 2026, Lime Technology. Licensed under GPL-2.0. */
 const assert = require('node:assert/strict');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
+const { createHash } = require('node:crypto');
 const { cpSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { createServer } = require('node:http');
 const { tmpdir } = require('node:os');
@@ -19,6 +20,21 @@ const navigation = readFileSync(path.join(emhttp, 'webGui/include/DefaultPageLay
 const done = navigation.match(/function done\([\s\S]*?\n}\n/)[0];
 const fixtureToken = 'fixture-csrf-token';
 const pullStarted = '<script>addLog("Pull started");</script>';
+const phpArgs = ['-d', 'short_open_tag=1', '-d', 'disable_functions=_', '-r',
+  '$_POST = json_decode(stream_get_contents(STDIN), true); $_SERVER["DOCUMENT_ROOT"] = getcwd(); $_SERVER["REQUEST_METHOD"] = "POST"; require $argv[1];', handler];
+
+function submitTemplate(root, data) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.env.PHP || 'php', phpArgs, {cwd:root});
+    let output = '';
+    let errors = '';
+    child.stdout.on('data', chunk => { output += chunk; });
+    child.stderr.on('data', chunk => { errors += chunk; });
+    child.on('error', reject);
+    child.on('close', status => status === 0 ? resolve(output) : reject(new Error(errors)));
+    child.stdin.end(JSON.stringify(data));
+  });
+}
 
 async function run() {
   const root = mkdtempSync(path.join(tmpdir(), 'docker-install-progress-'));
@@ -26,6 +42,10 @@ async function run() {
   let server;
   let install;
   let preview;
+  const templateName = 'my-test-container.xml';
+  const templatePath = path.join(root, 'templates', templateName);
+  const oldTemplate = '<Container><Name>test-container</Name><Icon>first</Icon></Container>';
+  const newTemplate = '<Container><Name>test-container</Name><Icon>second</Icon></Container>';
 
   try {
     for (const directory of [`${plugin}/include`, 'webGui/include', 'state', 'templates']) {
@@ -41,7 +61,10 @@ async function run() {
       function parse_plugin_cfg(...$args) { return []; }
       function autov($url, $return) { return $url; }
       function postToXML($post, $save) { return '<Container><Icon>fixture</Icon></Container>'; }
-      function xmlToCommand($xml, $paths) { return ['/docker create', 'test-container', 'example/image']; }
+      function xmlToCommand($xml, $paths) {
+        if (isset($_POST['fixturePause'])) usleep(250000);
+        return ['/docker create', 'test-container', 'example/image'];
+      }
       function pullImage($name, $repository) {
         echo '${pullStarted}';
         return !isset($_POST['fixtureFailure']);
@@ -67,18 +90,21 @@ async function run() {
 
     server = createServer(async (request, response) => {
       try {
-        const pathname = new URL(request.url, 'http://localhost').pathname;
+        const { pathname, searchParams } = new URL(request.url, 'http://localhost');
         if (request.method === 'POST') {
           const chunks = [];
           for await (const chunk of request) chunks.push(chunk);
           const data = Object.fromEntries(new URLSearchParams(Buffer.concat(chunks).toString()));
-          if (pathname === handlerPath) {
+          if (pathname === handlerPath || data.templateRevisionPath) {
             assert.equal(install, undefined, 'only one install request should be sent');
             // Keep PHP's extension configuration so the edit handler can read its template with SimpleXML.
-            const html = execFileSync(process.env.PHP || 'php', ['-d', 'short_open_tag=1', '-d', 'disable_functions=_', '-r',
-              '$_POST = json_decode(stream_get_contents(STDIN), true); $_SERVER["DOCUMENT_ROOT"] = getcwd(); $_SERVER["REQUEST_METHOD"] = "POST"; require $argv[1];', handler],
+            const html = execFileSync(process.env.PHP || 'php', phpArgs,
             { cwd: root, input: JSON.stringify(data), encoding: 'utf8' });
             const index = html.indexOf(pullStarted);
+            if (index === -1 && data.templateRevisionPath) {
+              response.writeHead(409, { 'Content-Type': 'text/html; charset=utf-8' }).end(html);
+              return;
+            }
             assert.ok(index >= 0, 'the real handler should render the start of the pull');
             const end = index + pullStarted.length;
             install = { data, finish: () => response.end(html.slice(end)) };
@@ -100,6 +126,8 @@ async function run() {
         } else if (pathname === `/${plugin}/sheets/AddContainer.css`) {
           response.writeHead(200, { 'Content-Type': 'text/css' }).end(readFileSync(path.join(emhttp, pathname.slice(1))));
         } else if (pathname.endsWith('/AddContainer') || pathname.endsWith('/UpdateContainer')) {
+          const fingerprint = searchParams.has('revision')
+            ? createHash('sha256').update(readFileSync(templatePath)).digest('hex') : '';
           response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(`<!doctype html><html><head>
             <link rel="stylesheet" href="/${plugin}/sheets/AddContainer.css">
             <style>html{font-size:62.5%}h2{font-size:16px}</style>
@@ -112,6 +140,9 @@ async function run() {
               <input name="contIcon" value="fixture">
               <input name="contMyMAC" value="AA-BB-CC-DD-EE-FF">
               <input name="contCPUset" type="hidden">
+              ${fingerprint ? `<input name="sourceTemplate" type="hidden" value="${templateName}">
+                <input name="templateRevisionPath" type="hidden" value="${templateName}">
+                <input name="templateRevisionHash" type="hidden" value="${fingerprint}">` : ''}
               <select name="contNetwork"><option value="bridge">Bridge</option></select>
               ${pathname.endsWith('/UpdateContainer') ? '<input name="existingContainer" type="hidden" value="test-container">' : ''}
               <input type="submit" value="Apply"><button type="submit" name="dryRun" value="true">Save</button>
@@ -177,7 +208,31 @@ async function run() {
     await expect(page.getByText('Template preview')).toBeVisible();
     assert.equal(preview.pathname, '/Docker/AddContainer');
     assert.equal(preview.data.dryRun, 'true');
-    console.log('Docker progress browser regression passed for installs, edits, a pull failure, and authoring preview.');
+
+    for (const button of ['Apply', 'Save']) {
+      install = undefined;
+      writeFileSync(templatePath, oldTemplate);
+      await page.goto(origin + '/Docker/UpdateContainer?revision');
+      writeFileSync(templatePath, newTemplate);
+      await page.getByRole('button', { name: button }).click();
+      const result = button === 'Apply' ? page.frameLocator('#dockerInstallProgress') : page;
+      await expect(result.getByText('The saved template changed after you opened it.', { exact: false })).toBeVisible();
+      assert.equal(readFileSync(templatePath, 'utf8'), newTemplate);
+      assert.equal(install, undefined);
+      await result.getByRole('button', { name: 'Reopen editor' }).click();
+      await expect(page.getByRole('button', { name: 'Apply' })).toBeVisible();
+      await expect(page.locator('[name=templateRevisionHash]')).toHaveValue(createHash('sha256').update(newTemplate).digest('hex'));
+    }
+    writeFileSync(templatePath, oldTemplate);
+    const sameRevision = {
+      contName:'test-container', contIcon:'first', dryRun:'true', fixturePause:true,
+      templateRevisionPath:templateName,
+      templateRevisionHash:createHash('sha256').update(oldTemplate).digest('hex')
+    };
+    const concurrent = await Promise.all([submitTemplate(root, sameRevision), submitTemplate(root, sameRevision)]);
+    assert.equal(concurrent.filter(body => body.includes('The saved template changed after you opened it.')).length, 1);
+    assert.equal(concurrent.filter(body => body.includes('<h2>COMMAND:</h2>')).length, 1);
+    console.log('Docker progress browser regression passed for installs, edits, pull failure, authoring preview, stale forms, and concurrent saves.');
   } finally {
     await browser?.close();
     server?.closeAllConnections();
