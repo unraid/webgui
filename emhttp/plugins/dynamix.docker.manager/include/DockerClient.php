@@ -16,6 +16,7 @@ $docroot ??= ($_SERVER['DOCUMENT_ROOT'] ?: '/usr/local/emhttp');
 require_once "$docroot/webGui/include/Wrappers.php";
 require_once "$docroot/plugins/dynamix.docker.manager/include/Helpers.php";
 require_once "$docroot/plugins/dynamix.docker.manager/include/CpuIsolation.php";
+require_once "$docroot/plugins/dynamix.docker.manager/include/NetworkDependents.php";
 
 // add translations
 if (_var($_SERVER,'REQUEST_URI')!='docker' && substr(_var($_SERVER,'REQUEST_URI'),0,7)!='/Docker') {
@@ -875,9 +876,11 @@ class DockerClient {
 
 	public function getDockerJSON($url, $method='GET', &$code=null, $callback=null, $unchunk=false, $headers=null) {
 		$api = ''; // latest API version. See https://docs.docker.com/develop/sdk/#api-version-matrix
-		$fp = stream_socket_client('unix:///var/run/docker.sock', $errno, $errstr);
+		$fp = @stream_socket_client('unix:///var/run/docker.sock', $errno, $errstr);
 		if ($fp === false) {
-			echo "Couldn't create socket: [$errno] $errstr";
+			// not in the output: that can be JSON
+			$code = "Couldn't create socket: [$errno] $errstr";
+			my_logger($code,'docker');
 			return [];
 		}
 		$protocol = $unchunk ? 'HTTP/1.0' : 'HTTP/1.1';
@@ -964,9 +967,14 @@ class DockerClient {
 		return $code;
 	}
 
-	public function restartContainer($id) {
+	// $t: seconds to wait for the container to stop, by default what Docker uses for it
+	public function restartContainer($id, $t=null) {
 		if (!$this->prepareContainerCpuIsolation($id)) return _('Could not apply CPU isolation');
-		$this->getDockerJSON("/containers/$id/restart", 'POST', $code);
+		$timeout = ini_get('default_socket_timeout');
+		// Docker answers after the container stopped and started again
+		if ($t !== null) ini_set('default_socket_timeout',$t < 0 ? -1 : max($timeout,$t+60)); // negative: no limit
+		$this->getDockerJSON("/containers/$id/restart".($t === null ? '' : "?t=$t"), 'POST', $code);
+		ini_set('default_socket_timeout',$timeout);
 		$this->flushCache($this::$containersCache);
 		addRoute($id); // add route for remote WireGuard access
 		return $code;
@@ -1088,7 +1096,7 @@ class DockerClient {
 		$host = DockerUtil::host();
 		// Return cached values
 		if (is_array($this::$containersCache)) return $this::$containersCache;
-		$this::$containersCache = [];
+		$this::$containersCache = $network = $lost = [];
 		foreach ($this->getDockerJSON("/containers/json?all=1") as $ct) {
 			if (!is_array($ct) || empty($ct['Id'])) {
 				continue;
@@ -1102,6 +1110,7 @@ class DockerClient {
 			if (empty($info) || !is_array($info) || !empty($info['message']) || empty($info['Config']) || empty($info['State'])) {
 				continue;
 			}
+			$network[$ct['Id']] = NetworkDependents::summary($info);
 			$c = [];
 			$c['Image']       = DockerUtil::ensureImageTag($info['Config']['Image']);
 			$c['ImageId']     = $this->extractID($ct['ImageID']);
@@ -1180,6 +1189,30 @@ class DockerClient {
 			ksort($c['Ports']);
 			$this::$containersCache[] = $c;
 		}
+		// containers left without a network because the container that provides it restarted or stopped
+		foreach (NetworkDependents::lost($network) as $id => $parent) {
+			// the first one below the break has to restart first; a paused one in between holds up the ones that use its network
+			$first  = $network[$id]['Name'];
+			$paused = '';
+			for ($up = NetworkDependents::parentOf($id,$network); $up !== $parent; $up = NetworkDependents::parentOf($up,$network)) {
+				$first = $network[$up]['Name'];
+				if ($network[$up]['Paused']) $paused = $network[$up]['Name'];
+			}
+			// it cannot start before the containers whose network it uses itself
+			$stopped = [];
+			for ($up = $parent; $up !== '' && !$network[$up]['Up'] && !isset($stopped[$up]); $up = NetworkDependents::parentOf($up,$network)) {
+				$stopped[$up] = $network[$up]['Name'];
+			}
+			$lost[$this->extractID($id)] = [
+				'Name'   => $network[$parent]['Name'],
+				'Up'     => $network[$parent]['Up'],
+				'Start'  => array_reverse(array_values($stopped)),
+				'First'  => $first,
+				'Paused' => $paused
+			];
+		}
+		foreach ($this::$containersCache as &$c) $c['NetworkLost'] = $lost[$c['Id']] ?? false;
+		unset($c);
 		array_multisort(array_column($this::$containersCache,'Name'), SORT_NATURAL|SORT_FLAG_CASE, $this::$containersCache);
 		return $this::$containersCache;
 	}
