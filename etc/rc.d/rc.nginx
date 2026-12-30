@@ -53,8 +53,15 @@ if [[ -r $IDENT ]]; then
     sleep 0.2
   done
   if [[ -z $IDENT_DATA ]]; then
-    logger -t rc.nginx "Aborting $1: $IDENT returned empty content"
-    exit 1
+    case "$1" in
+      start|restart|reload)
+        logger -t rc.nginx "Aborting $1: $IDENT returned empty content"
+        exit 1
+        ;;
+      *)
+        logger -t rc.nginx "Warning during ${1:-invocation}: $IDENT returned empty content"
+        ;;
+    esac
   fi
 fi
 
