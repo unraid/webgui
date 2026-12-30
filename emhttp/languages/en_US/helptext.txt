@@ -587,7 +587,9 @@ Choose the disk that currently has the most free space.
 The *minimum free space* available to allow writing to any disk belonging to the share.<br>
 
 Set this larger than the largest file you copy to the share.
-Include units KB, MB, GB and TB as appropriate, e.g. 10MB, or enter a percentage of the share's storage size, e.g. 10%.
+Include a unit: KB, MB, GB and TB count in 1000s, and K, M, G and T count in 1024s, e.g. 10GB or 10G.
+A number without a unit is read as KB.
+You can also enter a percentage of the share's storage size, e.g. 10%.
 If you leave it empty, 10% of the share's storage size is filled in when you click **Add Share** or **Apply**.
 The storage size is the size of the **Primary storage** pool, the **Secondary storage** pool if Secondary storage is a pool, or the smallest array disk the share can use if Primary storage is the array.
 
