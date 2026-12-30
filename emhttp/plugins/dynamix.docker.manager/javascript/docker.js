@@ -154,7 +154,10 @@ function eventControl(params, spin) {
 function startAll() {
   $('input[type=button]').prop('disabled',true);
   for (var i=0,ct; ct=docker[i]; i++) if (ct.state==0) $('#'+ct.id).parent().find('i').removeClass('fa-square').addClass('fa-refresh fa-spin');
-  $.post('/plugins/dynamix.docker.manager/include/ContainerManager.php',{action:'start'},function(){loadlist();});
+  $.post('/plugins/dynamix.docker.manager/include/ContainerManager.php',{action:'start'},function(text){
+    loadlist();
+    if (text) swal({title:_('Execution error'),text:text,type:'error',html:true,confirmButtonText:_('Ok')});
+  });
 }
 function stopAll() {
   $('input[type=button]').prop('disabled',true);

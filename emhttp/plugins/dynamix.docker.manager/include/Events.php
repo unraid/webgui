@@ -48,7 +48,9 @@ case 'start':
 			$arrResponse = ['success'=> _('For security reasons, containers with Network Type "Host" should not have Tailscale enabled. Please disable Tailscale in this container or change the Network Type of the container.')];
 			break;
 		}
-		$arrResponse = ['success' => $DockerClient->startContainer($container)];
+		$success = $DockerClient->startContainer($container);
+		if ($success === true) $success = NetworkDependents::follow($DockerClient, [$container]);
+		$arrResponse = ['success' => $success];
 	}
 	break;
 case 'pause':
@@ -61,7 +63,11 @@ case 'resume':
 	if ($container) $arrResponse = ['success' => $DockerClient->resumeContainer($container)];
 	break;
 case 'restart':
-	if ($container) $arrResponse = ['success' => $DockerClient->restartContainer($container)];
+	if ($container) {
+		$success = $DockerClient->restartContainer($container);
+		if ($success === true) $success = NetworkDependents::follow($DockerClient, [$container]);
+		$arrResponse = ['success' => $success];
+	}
 	break;
 case 'remove_container':
 	if ($container) $arrResponse = ['success' => $DockerClient->removeContainer($name, $container, 1)];
