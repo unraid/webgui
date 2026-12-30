@@ -300,19 +300,10 @@ $portsInUse = [];
 $output = [];
 exec("lsof -Pni|awk '/LISTEN/ && \$9!~/127.0.0.1/ && \$9!~/\\[::1\\]/{print \$9}'|sort -u", $output);
 
-$bind = false; //= $var['BIND_MGT']=='yes'; - not used in 6.10
-$list = ['*'];
-if ($addr) {
-    array_push($list, $addr);
-}
-
 foreach ($output as $line) {
-    [$ip, $port] = my_explode($line[0] == '[' ? ']:' : ':', $line);
-    if ($ip[0] == '[') {
-        $ip = substr($ip, 1);
-    } // ipv6 address
+    [, $port] = my_explode($line[0] == '[' ? ']:' : ':', $line); // ipv6 addresses are in brackets
     $port = (int)$port;
-    if ($port && !in_array($port, $portsInUse) && (!$bind || in_array($ip, $list))) {
+    if ($port && !in_array($port, $portsInUse)) {
         $portsInUse[] = $port;
     }
 }
