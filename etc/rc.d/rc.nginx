@@ -42,7 +42,21 @@ IPV6MYUNRAIDNET=1
 SERVER_NAMES=()
 
 # read Unraid settings
-[[ -r $IDENT ]] && . <(fromdos <$IDENT)
+if [[ -r $IDENT ]]; then
+  for _ in 1 2 3 4 5; do
+    IDENT_DATA=$(fromdos <"$IDENT")
+    if [[ -n $IDENT_DATA ]]; then
+      # shellcheck source=/dev/null
+      . <(printf '%s\n' "$IDENT_DATA")
+      break
+    fi
+    sleep 0.2
+  done
+  if [[ -z $IDENT_DATA ]]; then
+    logger -t rc.nginx "Aborting $1: $IDENT returned empty content"
+    exit 1
+  fi
+fi
 
 # preset default values
 [[ -z $START_PAGE ]] && START_PAGE=Main
