@@ -37,6 +37,10 @@ commands with fixtures. It checks bridge shim ownership, driver cycles,
 cleanup failures, and the existing wireless and vhost cleanup paths.
 It does not need root or Docker.
 
+`python3 tests/docker-network-restore.py` works the same way. It checks which
+address, MAC and gateway priority each container gets when its networks are
+restored, with and without a user template of the same name.
+
 ## Network settings paths
 
 `php tests/update-network-paths.php` runs the real `update.php` in a temporary
