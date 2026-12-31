@@ -20,6 +20,17 @@ values, wrapping and external labels, independent instances, disable/reset,
 destroy, and repeated initialization. Each fixture and browser is closed on exit;
 no HTTP server or appliance is needed.
 
+`docker-tab-focus.cjs` uses PHP 8 and Playwright Chromium. It renders the real
+Docker page in the real tabbed and non-tabbed layouts, with a stubbed container
+list and header. It checks that the columns line up when the tab is selected,
+the window is resized or the view is switched, that selecting the tab does not
+reload the list, repeat a rebuild or collapse expanded rows, that the buttons
+stay above the footer, and which layouts use the fixed listing height.
+
+```sh
+node tests/docker-tab-focus.cjs
+```
+
 ## Network settings paths
 
 `php tests/update-network-paths.php` runs the real `update.php` in a temporary
