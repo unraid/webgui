@@ -87,7 +87,7 @@ async function run() {
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${server.address().port}`;
-  const browser = await chromium.launch();
+  let browser;
 
   async function open(options, tab = 'tab1') {
     html = render(options);
@@ -117,6 +117,7 @@ async function run() {
   });
 
   try {
+    browser = await chromium.launch();
     let page = await open({ tabbed: true, fixed: true, plugin: false });
     assert.equal(await isFixed(page), true, 'tabbed, no plugin: the height should be fixed');
     const direct = await misalignment(page);
@@ -168,7 +169,7 @@ async function run() {
     assert.equal(await isFixed(await open({ tabbed: true, fixed: false, plugin: 'titled' })), false, 'automatic listing height stays automatic');
     console.log('Docker tab focus tests passed');
   } finally {
-    await browser.close();
+    await browser?.close();
     server.close();
   }
 }
