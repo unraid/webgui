@@ -29,6 +29,17 @@ stays mounted, and Done, View Container Log, and template preview still work.
 node tests/docker-install-progress.cjs
 ```
 
+`docker-tab-focus.cjs` uses PHP 8 and Playwright Chromium. It renders the real
+Docker page in the real tabbed and non-tabbed layouts, with a stubbed container
+list and header. It checks that the columns line up when the tab is selected,
+the window is resized or the view is switched, that selecting the tab does not
+reload the list, repeat a rebuild or collapse expanded rows, that the buttons
+stay above the footer, and which layouts use the fixed listing height.
+
+```sh
+node tests/docker-tab-focus.cjs
+```
+
 ## Docker host access
 
 Run `python3 tests/docker-host-access.py` with Bash 4 or later on `PATH`.
