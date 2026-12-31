@@ -464,8 +464,22 @@ The selected pool is available for user shares.
 :end
 
 :info_free_space_help:
-This defines a "floor" for the amount of free space remaining in the volume.
-If the free space becomes less than this value, then new files written via user shares will fail with "not enough space" error.
+This defines a "floor" for the amount of free space remaining on this pool.
+When the free space drops below this value, new files and folders written via user shares are no longer created on this pool:
+
+* If the share's **Secondary storage** is the array, they are created on the array instead.
+* If the share's **Secondary storage** is another pool, they are created on that pool instead. If that pool is also below its own minimum free space, the write fails.
+* If the share has no **Secondary storage**, the write fails with a "not enough space" error.
+* Shares with *Exclusive access*, and files written directly to /mnt/*pool*, ignore this setting.
+
+The share's own **Minimum free space** is also checked, so the larger of the two values applies.
+Files that already exist on the pool can still grow.
+
+Set this larger than the largest file you write to the pool.
+You can also enter a percentage of the pool size, e.g. 10%.
+If you leave it empty, 10% of the pool size is filled in when you click **Apply**.
+A percentage and the 10% fill-in only work if the pool has been mounted since the server started.
+This setting can only be changed while the array is stopped.
 
 Enter a numeric value with one of these suffixes:
 
@@ -572,8 +586,12 @@ Choose the disk that currently has the most free space.
 :share_edit_free_space_help:
 The *minimum free space* available to allow writing to any disk belonging to the share.<br>
 
-Choose a value which is equal or greater than the biggest single file size you intend to copy to the share.
-Include units KB, MB, GB and TB as appropriate, e.g. 10MB.
+Set this larger than the largest file you copy to the share.
+Include units KB, MB, GB and TB as appropriate, e.g. 10MB, or enter a percentage of the share's storage size, e.g. 10%.
+If you leave it empty, 10% of the share's storage size is filled in when you click **Add Share** or **Apply**.
+The storage size is the size of the **Primary storage** pool, the **Secondary storage** pool if Secondary storage is a pool, or the smallest array disk the share can use if Primary storage is the array.
+
+When the share writes to a pool, the pool's own **Minimum free space** is also checked, and the larger of the two values applies.
 :end
 
 :share_edit_split_level_help:

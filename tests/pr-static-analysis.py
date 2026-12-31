@@ -29,12 +29,14 @@ class StaticAnalysisTest(unittest.TestCase):
         subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True)
 
     def write(self, name, source):
-        (self.root / name).write_text(source, encoding="utf-8")
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source, encoding="utf-8")
 
-    def analyze(self):
+    def analyze(self, *flags):
         self.git("add", "--all")
         return subprocess.run(
-            [sys.executable, str(CHECKER), "--base", "HEAD"], cwd=self.root,
+            [sys.executable, str(CHECKER), "--base", "HEAD", *flags], cwd=self.root,
             env={**os.environ, "GITHUB_ACTIONS": "true", "GITHUB_STEP_SUMMARY": str(self.root / "summary")},
             text=True, capture_output=True,
         )
@@ -49,13 +51,14 @@ class StaticAnalysisTest(unittest.TestCase):
         self.write("module.js", "export const ok = true;\nthrow new Error('do not execute');\n")
         self.write("warning.sh", '#!/bin/bash\necho "$unassigned_variable"\n')
 
-        result = self.analyze()
+        result = self.analyze("--phpstan")
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("| Page validation | 2 | 0 | 0 |", result.stdout)
         self.assertIn("| PHP syntax | 0 | 0 | 0 |", result.stdout)
         self.assertIn("| ShellCheck | 2 | 0 | 1 |", result.stdout)
         self.assertIn("::warning file=warning.sh,line=2,title=ShellCheck::SC2154", result.stdout)
+        self.assertIn("PHPStan skipped because no runtime PHP files changed.", result.stdout)
         self.assertIn("| JavaScript syntax | 1 | 0 | 0 |", (self.root / "summary").read_text())
 
     def test_reports_regressions_at_source_lines(self):
@@ -79,6 +82,33 @@ class StaticAnalysisTest(unittest.TestCase):
         ):
             self.assertIn(f"::error file={file},line={line},title={check}::", result.stdout)
         self.assertNotIn("old-shell,line=3", result.stdout)
+
+    @unittest.skipUnless(
+        (CHECKER.parents[2] / "tools/phpstan/vendor/bin/phpstan").is_file(),
+        "PHPStan is not installed",
+    )
+    def test_phpstan_reports_added_runtime_code_without_running_it(self):
+        page = "emhttp/Template.page-"
+        script = "sbin/php tool"
+        self.write(page, 'Title="Example"\n---\n<?\n$old = strlen([]);\n')
+        self.git("add", page)
+        self.git("commit", "--quiet", "-m", "Existing type error")
+        self.write(page, 'Title="Example"\n---\n<?\n\n$old = strlen([]);\n$new = strlen([]);\nexit(99);\n')
+        self.write(script, "#!/usr/bin/env php\n<? $length = strlen([]);\n")
+        self.write("tools/fixture.php", "<?php $length = strlen([]);\n")
+
+        result = self.analyze("--phpstan")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("| PHPStan | 2 | 0 | 2 |", result.stdout)
+        self.assertIn(
+            "3 total, 2 annotated on edited lines, 1 outside edited lines.",
+            (self.root / "summary").read_text(),
+        )
+        self.assertIn(f"::warning file={page},line=6,title=PHPStan::[argument.type]", result.stdout)
+        self.assertIn(f"::warning file={script},line=2,title=PHPStan::[argument.type]", result.stdout)
+        self.assertNotIn(f"file={page},line=5,title=PHPStan", result.stdout)
+        self.assertNotIn("file=tools/fixture.php", result.stdout)
 
 
 if __name__ == "__main__":

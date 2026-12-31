@@ -26,12 +26,15 @@ jobs:
           php-version: '8.4'
           extensions: tokenizer
           coverage: none
-          tools: none
+          tools: composer:v2
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
           package-manager-cache: false
+
+      - name: Install PHPStan
+        run: composer install --working-dir=tools/phpstan --no-interaction --no-plugins --no-scripts
 
       - name: Test the analyzers
         run: python3 tests/pr-static-analysis.py
@@ -43,4 +46,4 @@ jobs:
 
       - name: Analyze changed files
         # The first parent of the checked-out PR merge commit is its base.
-        run: python3 .github/scripts/check-pr.py --base 'HEAD^1'
+        run: python3 .github/scripts/check-pr.py --base 'HEAD^1' --phpstan
