@@ -17,6 +17,8 @@ const formTag = source.match(/<form markdown="1" method="POST"[^>]+>/)[0];
 const frame = source.match(/<iframe id="dockerInstallProgress"[^>]+><\/iframe>/)[0];
 const navigation = readFileSync(path.join(emhttp, 'webGui/include/DefaultPageLayout/HeadInlineJS.php'), 'utf8');
 const done = navigation.match(/function done\([\s\S]*?\n}\n/)[0];
+const body = readFileSync(path.join(emhttp, 'webGui/include/DefaultPageLayout/BodyInlineJS.php'), 'utf8');
+const sizing = ['debounce', 'fillAvailableHeight'].map(name => `${navigation}\n${body}`.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n}\\n`))[0]).join('');
 const fixtureToken = 'fixture-csrf-token';
 const pullStarted = '<script>addLog("Pull started");</script>';
 
@@ -44,6 +46,7 @@ async function run() {
       function xmlToCommand($xml, $paths) { return ['/docker create', 'test-container', 'example/image']; }
       function pullImage($name, $repository) {
         echo '${pullStarted}';
+        echo '<script>for (var i = 0; i < 200; i++) addLog("Layer " + i);</script>';
         return !isset($_POST['fixtureFailure']);
       }
       function execCommand($cmd) { echo '<script>addLog("Container created");</script>'; }
@@ -102,10 +105,10 @@ async function run() {
         } else if (pathname.endsWith('/AddContainer') || pathname.endsWith('/UpdateContainer')) {
           response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(`<!doctype html><html><head>
             <link rel="stylesheet" href="/${plugin}/sheets/AddContainer.css">
-            <style>html{font-size:62.5%}h2{font-size:16px}</style>
+            <style>html{font-size:62.5%}body{margin:0}h2{font-size:16px}#header{overflow:hidden}#footer{position:fixed;bottom:0;height:26px;width:100%}</style>
             <script src="/dynamix.js"></script><script type="module" src="/header.js"></script>
-            <script>${prepareConfig}\n${done}\nfunction openTerminal(...args) { window.logArgs = args; }</script>
-            </head><body><unraid-header><h2>Docker setup</h2></unraid-header>
+            <script>${sizing}\n${prepareConfig}\n${done}\nfunction openTerminal(...args) { window.logArgs = args; }</script>
+            </head><body><div id="header"><unraid-header><h2>Docker setup</h2></unraid-header></div>
             <div id="canvas">${formTag}
               <input name="csrf_token" value="${fixtureToken}">
               <input name="contName" value="test-container" required>
@@ -115,7 +118,7 @@ async function run() {
               <select name="contNetwork"><option value="bridge">Bridge</option></select>
               ${pathname.endsWith('/UpdateContainer') ? '<input name="existingContainer" type="hidden" value="test-container">' : ''}
               <input type="submit" value="Apply"><button type="submit" name="dryRun" value="true">Save</button>
-            </form></div>${frame}</body></html>`);
+            </form></div>${frame}<div id="footer"></div></body></html>`);
         } else {
           response.writeHead(200, { 'Content-Type': 'text/html' }).end('<p>Container list</p>');
         }
@@ -137,6 +140,7 @@ async function run() {
       { route: '/Docker/AddContainer', finishAt: '/Docker', fails: true },
     ]) {
       install = undefined;
+      await page.setViewportSize({ width: 1280, height: 1000 });
       await page.goto(origin + scenario.route);
       if (scenario.largeText) await page.addStyleTag({ content: 'html{font-size:68.75%}' });
       if (scenario.fails) {
@@ -160,6 +164,15 @@ async function run() {
       assert.equal(install.data.contMyMAC, 'aa:bb:cc:dd:ee:ff');
       assert.equal(install.data.existingContainer, scenario.edits ? 'test-container' : undefined);
       install.finish();
+      // Checked before any click, because Playwright scrolls to what it clicks.
+      await expect(progress.getByRole('button', { name: 'Done' })).toBeInViewport({ ratio: 1 });
+      const [frameBottom, footerTop] = await page.evaluate(() => ['#dockerInstallProgress', '#footer']
+        .map(selector => document.querySelector(selector).getBoundingClientRect())).then(([log, footer]) => [log.bottom, footer.top]);
+      assert.ok(footerTop - frameBottom <= 40, `the log should fill the space above the footer, not end ${footerTop - frameBottom}px above it`);
+      assert.ok(frameBottom <= footerTop, `the log should end above the footer, not at ${frameBottom}px with the footer at ${footerTop}px`);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight), 'the page should not scroll');
+      await page.setViewportSize({ width: 1280, height: 600 });
+      await expect(progress.getByRole('button', { name: 'Done' })).toBeInViewport({ ratio: 1 });
       const viewLog = progress.getByRole('button', { name: 'View Container Log' });
       if (scenario.fails) {
         await expect(viewLog).toHaveCount(0);

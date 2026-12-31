@@ -23,7 +23,8 @@ no HTTP server or appliance is needed.
 `docker-install-progress.cjs` uses PHP 8 with SimpleXML enabled and Playwright
 Chromium. It runs the real install response handler with stubbed Docker calls
 on a loopback server. It checks that progress stays in the frame, the header
-stays mounted, and Done, View Container Log, and template preview still work.
+stays mounted, that Done is visible without scrolling after a long log, and that
+Done, View Container Log, and template preview still work.
 
 ```sh
 node tests/docker-install-progress.cjs
@@ -38,6 +39,16 @@ stay above the footer, and which layouts use the fixed listing height.
 
 ```sh
 node tests/docker-tab-focus.cjs
+```
+
+`fixed-height-buttons.cjs` uses PHP 8 and Playwright Chromium. It renders the
+real Docker and VMs pages with a fixed listing height and a stubbed list, in a
+top-menu and a sidebar theme, tabbed and non-tabbed, and does the same for System
+Log and Processes. It checks that the buttons end just above the footer, that the
+page does not scroll, and that the list keeps its minimum height.
+
+```sh
+node tests/fixed-height-buttons.cjs
 ```
 
 ## Docker host access

@@ -191,6 +191,8 @@ function loadlist(init) {
     $('div.spinner.fixed').hide('slow');
     if (data[2]==1) {$('#busy').show(); scheduleNextLoad(5000);} else if ($('#busy').is(':visible')) {$('#busy').hide(); scheduleNextLoad(3000);}
     dockerTableResize();
+    // the buttons are still fading in, measure again in case the window was resized meanwhile
+    $('.js-actions input').promise().done(dockerTableResize);
     if (init) {
       var tableResize = debounce(dockerTableResize,150);
       $(window).on('resize',function(){
@@ -211,10 +213,16 @@ function dockerTableResize() {
   fillAvailableHeight({
     targetElementSelector: '.js-fill-available-height',
     elementSelectorsForHeight: [
+      '.tabs', // only present in tabbed mode
+      '.ToggleViewMode',
       '.js-actions',
       '#docker_containers thead',
     ],
-    manualSpacingOffset: 100, // without this, the action buttons end up behind the footer
+    elementSelectorsForSpacing: [
+      '.tab-content', // only present in tabbed mode
+      '#docker_containers',
+    ],
+    manualSpacingOffset: 36, // keeps the action buttons clear of the fixed footer, also with a horizontal scrollbar
   });
   $('#docker_containers thead,#docker_containers tbody').removeClass('fixed');
   // Go back to the original widths first, otherwise the columns can't shrink with the window

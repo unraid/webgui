@@ -874,6 +874,12 @@ function fillAvailableHeight(params = { // default params
     }
 
     const computedStyle = getComputedStyle(element);
+
+    // sidebar themes: the menu is a fixed column next to the content and takes no vertical space
+    if (selector === '#menu' && computedStyle.position === 'fixed') {
+      return acc;
+    }
+
     const height = element.offsetHeight;
     const marginTop = parseFloat(computedStyle.marginTop) || 0;
     const marginBottom = parseFloat(computedStyle.marginBottom) || 0;
@@ -890,6 +896,10 @@ function fillAvailableHeight(params = { // default params
     ...(params.elementSelectorsForSpacing ? params.elementSelectorsForSpacing : []),
   ];
   
+  // in a narrow portrait window the footer is not fixed, so the space below #displaybox counts too
+  const footer = document.querySelector('#footer');
+  const footerIsFixed = !footer || getComputedStyle(footer).position === 'fixed';
+
   targetHeight -= elementsForSpacing.reduce((acc, selector) => {
     const element = document.querySelector(selector);
 
@@ -899,9 +909,9 @@ function fillAvailableHeight(params = { // default params
 
     const computedStyle = getComputedStyle(element);
     const marginTop = parseFloat(computedStyle.marginTop) || 0;
-    const marginBottom = selector !== '#displaybox' ? parseFloat(computedStyle.marginBottom) || 0 : 0;
+    const marginBottom = selector !== '#displaybox' || !footerIsFixed ? parseFloat(computedStyle.marginBottom) || 0 : 0;
     const paddingTop = parseFloat(computedStyle.paddingTop) || 0;
-    const paddingBottom = selector !== '#displaybox' ? parseFloat(computedStyle.paddingBottom) || 0 : 0;
+    const paddingBottom = selector !== '#displaybox' || !footerIsFixed ? parseFloat(computedStyle.paddingBottom) || 0 : 0;
     // we don't want to subtract paddingBottom or marginBottom for #displaybox b/c it adds unnecessary spacing in the calculations
     // b/c the paddingBottom is accounting for the fixed footer.
 

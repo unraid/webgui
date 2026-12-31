@@ -481,6 +481,8 @@ function loadlist() {
     $('.input').blur(hideInput);
     <?if (_var($display,'resize')):?>
       tableHeaderResize();
+      // the buttons are still fading in, measure again in case the window was resized meanwhile
+      $('.js-actions input').promise().done(tableHeaderResize);
 
       // Handle table header resizing when window is resized with debouncing
       var resizeTimeout;
@@ -502,13 +504,15 @@ function tableHeaderResize() {
     fillAvailableHeight({
       targetElementSelector: '.js-fill-available-height',
       elementSelectorsForHeight: [
+        '.tabs', // only present in tabbed mode
         '.js-actions',
         '#kvm_table thead',
       ],
       elementSelectorsForSpacing: [
+        '.tab-content', // only present in tabbed mode
         '#kvm_table',
       ],
-      manualSpacingOffset: 50, // without this, the main content will still be scrollable by like 20px
+      manualSpacingOffset: 36, // keeps the action buttons clear of the fixed footer, also with a horizontal scrollbar
     });
     $('#kvm_table thead,#kvm_table tbody').removeClass('fixed');
     $('#kvm_table thead tr th').each(function(){$(this).width($(this).width());});
