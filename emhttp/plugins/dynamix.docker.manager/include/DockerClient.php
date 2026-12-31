@@ -46,11 +46,7 @@ $mgmt_port = ['br0','bond0','eth0'];
 if (file_exists($docker_cfgfile)) {
 	$port = DockerUtil::port();
 	$port = strtoupper((in_array($port,$mgmt_port) && lan_port($port,true)==0) ? 'wlan0' : $port);
-	exec("grep -Pom2 '_SUBNET_|_{$port}(_[0-9]+)?=' $docker_cfgfile",$cfg);
-	if (isset($cfg[0]) && $cfg[0]=='_SUBNET_' && empty($cfg[1])) {
-		# interface has changed, update configuration
-		exec("sed -ri 's/_(BR0|BOND0|ETH0)(_[0-9]+)?=/_{$port}\\2=/' $docker_cfgfile");
-	}
+	migrate_docker_cfg_port($docker_cfgfile, $port);
 }
 
 $defaults  = (array)@parse_ini_file("$docroot/plugins/dynamix.docker.manager/default.cfg");
