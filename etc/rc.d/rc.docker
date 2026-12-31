@@ -58,6 +58,8 @@ docker_user_template(){
   local match=
   local file
   local name
+  # Compose containers are not created from a template, one of the same name is a leftover
+  [[ -z $(docker inspect --format='{{index .Config.Labels "com.docker.compose.project"}}' "$1" 2>/dev/null) ]] || return 0
   for file in "$dir"/my-*.xml; do
     [[ -e $file ]] || continue
     name=${file##*/}
@@ -315,7 +317,8 @@ netrestore_add(){
   fi
   local IPS=$3
   local MAC=$4
-  local ENTRY="${CONTAINER}|${IPS}|${MAC}"
+  local PRIORITY=$5
+  local ENTRY="${CONTAINER}|${IPS}|${MAC}|${PRIORITY}"
   if [[ -n ${NETRESTORE[$NETWORK]} ]]; then
     NETRESTORE[$NETWORK]+=$'\n'
   fi
@@ -327,6 +330,7 @@ netrestore_connect(){
   local CONTAINER=$2
   local MY_TT=$3
   local MY_MAC=$4
+  local MY_PRIORITY=$5
   local MY_IP=
   local MY_IPV4=
   local MY_IPV6=
@@ -383,6 +387,7 @@ netrestore_connect(){
     [[ -n $MY_IPV6 ]] && IPAM_JSON="${IPAM_JSON:+$IPAM_JSON,}\"IPv6Address\":\"$MY_IPV6\""
     ENDPOINT_JSON="\"MacAddress\":\"$MY_MAC\""
     [[ -n $IPAM_JSON ]] && ENDPOINT_JSON="\"IPAMConfig\":{$IPAM_JSON},$ENDPOINT_JSON"
+    [[ ${MY_PRIORITY:-0} != 0 ]] && ENDPOINT_JSON="$ENDPOINT_JSON,\"GwPriority\":$MY_PRIORITY"
     CONNECT_JSON="{\"Container\":\"$CONTAINER\",\"EndpointConfig\":{$ENDPOINT_JSON}}"
     OUT=$(curl --unix-socket /var/run/docker.sock -sS -w $'\n%{http_code}' -X POST -H "Content-Type: application/json" --data "$CONNECT_JSON" "http://localhost/networks/$NETWORK/connect" 2>&1)
     CODE=${OUT##*$'\n'}
@@ -394,6 +399,7 @@ netrestore_connect(){
     return 0
   fi
 
+  [[ ${MY_PRIORITY:-0} != 0 ]] && MY_IP="$MY_IP --gw-priority=$MY_PRIORITY"
   log "connecting $CONTAINER to network $NETWORK"
   if ! OUT=$(docker network connect $MY_IP $NETWORK $CONTAINER 2>&1); then
     log "failed to connect $CONTAINER to network $NETWORK: $OUT"
@@ -444,6 +450,7 @@ docker_network_start(){
   declare -A NETRESTORE PRIMARY_NETWORK REBUILD_CONTAINERS USED_SUBNETS4 USED_SUBNETS6 RESTORED_NETWORKS
   for CONTAINER in $(docker container ls -a --format='{{.Names}}'); do
     XMLFILE=$(docker_user_template "$CONTAINER")
+    MY_NETWORK= MY_IP= MY_MAC= XML_MAC= TEMPLATE_MAC= CUSTOM_PRIMARY=
     if [[ -f $XMLFILE ]]; then
       REBUILD=
       MAIN=
@@ -462,7 +469,6 @@ docker_network_start(){
           REBUILD=1
         fi
       done
-      MY_NETWORK= MY_IP= MY_MAC= XML_MAC= TEMPLATE_MAC= CUSTOM_PRIMARY=
       while read_dom; do
         [[ $ENTITY == Network ]] && MY_NETWORK=$CONTENT
         [[ $ENTITY == MyIP ]] && MY_IP=${CONTENT// /,} && MY_IP=$(echo "$MY_IP" | tr -s "," ";")
@@ -478,14 +484,15 @@ docker_network_start(){
           MY_MAC=$(docker inspect --format="{{with index .NetworkSettings.Networks \"$MY_NETWORK\"}}{{.MacAddress}}{{end}}" $CONTAINER 2>/dev/null)
           [[ -n $MY_MAC ]] || MY_MAC=$TEMPLATE_MAC
         fi
-        netrestore_add "$MY_NETWORK" "$CONTAINER" "$MY_IP" "$MY_MAC"
+        MY_PRIORITY=$(docker inspect --format="{{with index .NetworkSettings.Networks \"$MY_NETWORK\"}}{{.GwPriority}}{{end}}" $CONTAINER 2>/dev/null)
+        netrestore_add "$MY_NETWORK" "$CONTAINER" "$MY_IP" "$MY_MAC" "$MY_PRIORITY"
         PRIMARY_NETWORK[$CONTAINER]=$MY_NETWORK
         [[ -n $REBUILD || (-z $XML_MAC && -n $TEMPLATE_MAC && -n $CUSTOM_PRIMARY) ]] && REBUILD_CONTAINERS[$CONTAINER]=1
       fi
     fi
     # restore user defined networks
-    USER_NETWORKS=$(docker inspect --format='{{range $key,$value:=.NetworkSettings.Networks}}{{printf "%s;%s;" $key $value.MacAddress}}{{if $value.IPAMConfig}}{{if $value.IPAMConfig.IPv4Address}}{{$value.IPAMConfig.IPv4Address}}{{end}}{{if $value.IPAMConfig.IPv6Address}},{{$value.IPAMConfig.IPv6Address}}{{end}}{{end}}{{println}}{{end}}' $CONTAINER)
-    while IFS=';' read -r USER_NETWORK USER_MAC USER_IP; do
+    USER_NETWORKS=$(docker inspect --format='{{range $key,$value:=.NetworkSettings.Networks}}{{printf "%s;%s;%d;" $key $value.MacAddress $value.GwPriority}}{{if $value.IPAMConfig}}{{if $value.IPAMConfig.IPv4Address}}{{$value.IPAMConfig.IPv4Address}}{{end}}{{if $value.IPAMConfig.IPv6Address}},{{$value.IPAMConfig.IPv6Address}}{{end}}{{end}}{{println}}{{end}}' $CONTAINER)
+    while IFS=';' read -r USER_NETWORK USER_MAC USER_PRIORITY USER_IP; do
       USER_IP=${USER_IP//,/;}
       if [[ -n $USER_NETWORK && $USER_NETWORK != $MY_NETWORK ]]; then
         LABEL=${USER_NETWORK//[0-9.]/}
@@ -497,7 +504,7 @@ docker_network_start(){
           USER_NETWORK=${USER_NETWORK/$LABEL/${PORT:0:-1}}
         fi
         log "container $CONTAINER has an additional network that will be restored: $USER_NETWORK"
-        netrestore_add "$USER_NETWORK" "$CONTAINER" "$USER_IP" "$USER_MAC"
+        netrestore_add "$USER_NETWORK" "$CONTAINER" "$USER_IP" "$USER_MAC" "$USER_PRIORITY"
       fi
     done <<< "$USER_NETWORKS"
   done
@@ -631,9 +638,9 @@ docker_network_start(){
         [[ $CANDIDATE == --subnet=* ]] && USED_SUBNETS6[${CANDIDATE#--subnet=}]=$NETWORK
       done
       # connect containers to this new network
-      while IFS='|' read -r CONTAINER MY_TT MY_MAC; do
+      while IFS='|' read -r CONTAINER MY_TT MY_MAC MY_PRIORITY; do
         [[ -n $CONTAINER ]] || continue
-        netrestore_connect "$NETWORK" "$CONTAINER" "$MY_TT" "$MY_MAC"
+        netrestore_connect "$NETWORK" "$CONTAINER" "$MY_TT" "$MY_MAC" "$MY_PRIORITY"
       done <<< "${NETRESTORE[$NETWORK]}"
       RESTORED_NETWORKS[$NETWORK]=1
       # hack to let containers talk to host
@@ -701,9 +708,9 @@ docker_network_start(){
   done
   for NETWORK in "${!NETRESTORE[@]}"; do
     [[ -n ${RESTORED_NETWORKS[$NETWORK]} ]] && continue
-    while IFS='|' read -r CONTAINER MY_TT MY_MAC; do
+    while IFS='|' read -r CONTAINER MY_TT MY_MAC MY_PRIORITY; do
       [[ -n $CONTAINER ]] || continue
-      netrestore_connect "$NETWORK" "$CONTAINER" "$MY_TT" "$MY_MAC"
+      netrestore_connect "$NETWORK" "$CONTAINER" "$MY_TT" "$MY_MAC" "$MY_PRIORITY"
     done <<< "${NETRESTORE[$NETWORK]}"
   done
 #  # create IPv6 forward accept rule
