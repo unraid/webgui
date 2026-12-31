@@ -137,6 +137,9 @@ function loadlist(init) {
   $.get('/plugins/dynamix.docker.manager/include/DockerContainers.php',function(d) {
     clearTimeout(timers.docker);
     var data = d.split(/\0/);
+    // remember the scroll positions, the row swap below can clamp them
+    var list = document.getElementById('docker_list');
+    var scrollPos = window.scrollY, listPos = list ? list.scrollTop : 0;
     $(".TS_tooltip").tooltipster("destroy");
     $('#docker_list').html(data[0]);
     $('.TS_tooltip').tooltipster({
@@ -202,6 +205,8 @@ function loadlist(init) {
         }
     <?endif;?>
     if (!update) $('input#updateAll').prop('disabled',true);
+    if (window.scrollY !== scrollPos) window.scrollTo(0, scrollPos);
+    if (list && list.scrollTop !== listPos) list.scrollTop = listPos;
     if (rebuild) rebuildAll();
   });
 }
