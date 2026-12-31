@@ -125,6 +125,12 @@ HTML;
   }
 }
 
+// Show the closing buttons below the log and bring them into view, addLog() only scrolls for log lines.
+function logButtons($buttons) {
+  echo '<div style="text-align:center">'.$buttons.'</div><br>';
+  echo '<script>function showButtons() {window.scrollTo(0, document.body.scrollHeight);} showButtons(); window.addEventListener("resize", showButtons);</script>';
+}
+
 if (isset($_POST['contName'])) {
   $postXML = postToXML($_POST, true);
   $dry_run = isset($_POST['dryRun']) && $_POST['dryRun']=='true';
@@ -175,7 +181,7 @@ if (isset($_POST['contName'])) {
     // Pull image
     if (!pullImage($Name, $Repository)) {
       dockerUIBlockerScript(false);
-      echo '<div style="text-align:center"><button type="button" onclick="window.parent.done()">'._('Done').'</button></div><br>';
+      logButtons('<button type="button" onclick="window.parent.done()">'._('Done').'</button>');
       goto END;
     }
   }
@@ -229,7 +235,7 @@ if (isset($_POST['contName'])) {
   if ($startContainer) addRoute($Name); // add route for remote WireGuard access
 
   dockerUIBlockerScript(false);
-  echo '<div style="text-align:center"><button type="button" data-container="'.htmlspecialchars($Name, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'" onclick="window.parent.openTerminal(\'docker\',this.dataset.container,\'.log\')">'._('View Container Log').'</button> <button type="button" onclick="window.parent.done()">'._('Done').'</button></div><br>';
+  logButtons('<button type="button" data-container="'.htmlspecialchars($Name, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'" onclick="window.parent.openTerminal(\'docker\',this.dataset.container,\'.log\')">'._('View Container Log').'</button> <button type="button" onclick="window.parent.done()">'._('Done').'</button>');
   goto END;
 }
 
@@ -344,7 +350,7 @@ if (isset($_POST['updateContainer']) || isset($_GET['updateContainer'])){
   if ($echo) {
     dockerUIBlockerScript(false);
   }
-  echo '<div style="text-align:center"><button type="button" onclick="window.parent.jQuery(\'#iframe-popup\').dialog(\'close\')">'._('Done').'</button></div><br>';
+  logButtons('<button type="button" onclick="window.parent.jQuery(\'#iframe-popup\').dialog(\'close\')">'._('Done').'</button>');
   goto END;
 }
 
@@ -857,6 +863,13 @@ function prepareConfig(form, submitter) {
     form.target = progress.name;
     $('#canvas').hide();
     progress.hidden = false;
+    // Fit the log between the header and the fixed footer.
+    fillAvailableHeight({
+      targetElementSelector: '#dockerInstallProgress',
+      elementSelectorsForHeight: ['.tabs'],
+      elementSelectorsForSpacing: ['.tab-content'],
+      manualSpacingOffset: 20,
+    });
   }
   return true;
 }

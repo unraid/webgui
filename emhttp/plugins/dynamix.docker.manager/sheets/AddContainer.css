@@ -8,6 +8,7 @@
 
 #dockerInstallProgress {
   width: 100%;
-  height: 70vh;
+  height: 70vh; /* fallback, fillAvailableHeight() sets the actual height */
   border: 0;
+  vertical-align: top;
 }
