@@ -18,6 +18,21 @@ function docker_env_option($name,$values) {
   return '-e '.escapeshellarg($name.'='.implode(' ',$values)).' ';
 }
 
+function migrate_docker_cfg_port(string $cfgfile, string $port): bool {
+  if (preg_match('/^[A-Z0-9]+$/D', $port) !== 1 || !is_file($cfgfile)) return false;
+  $raw = @file_get_contents($cfgfile);
+  if ($raw === false) return false;
+  $subnetCount = preg_match_all('/^DOCKER_SUBNET_[A-Z0-9_]+=/m', $raw);
+  if ($subnetCount === false || $subnetCount === 0) return false;
+  if ($port === 'WLAN0' && $subnetCount > 1) return false;
+  if (preg_match('/^[A-Z0-9_]+_' . preg_quote($port, '/') . '(?:_[0-9]+)?=/m', $raw) !== 0) return false;
+  $updated = preg_replace('/^([A-Z0-9_]+)_(?:BR0|BOND0|ETH0)(_[0-9]+)?=/m', '${1}_' . $port . '${2}=', $raw);
+  if ($updated === null || $updated === $raw) return false;
+  if (preg_match_all('/^[A-Z0-9_]+(?==)/m', $updated, $names) === false) return false;
+  if (count($names[0]) !== count(array_unique($names[0]))) return false;
+  return file_put_contents_atomic($cfgfile, $updated) !== false;
+}
+
 function addRoute($ct) {
   // add static route(s) for remote WireGuard access
   [$pid,$net] = array_pad(explode(' ',exec("docker inspect --format='{{.State.Pid}} {{.NetworkSettings.Networks}}' $ct")),2,'');
