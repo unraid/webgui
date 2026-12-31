@@ -58,6 +58,8 @@ docker_user_template(){
   local match=
   local file
   local name
+  # Compose containers are not created from a template, one of the same name is a leftover
+  [[ -z $(docker inspect --format='{{index .Config.Labels "com.docker.compose.project"}}' "$1" 2>/dev/null) ]] || return 0
   for file in "$dir"/my-*.xml; do
     [[ -e $file ]] || continue
     name=${file##*/}
@@ -444,6 +446,7 @@ docker_network_start(){
   declare -A NETRESTORE PRIMARY_NETWORK REBUILD_CONTAINERS USED_SUBNETS4 USED_SUBNETS6 RESTORED_NETWORKS
   for CONTAINER in $(docker container ls -a --format='{{.Names}}'); do
     XMLFILE=$(docker_user_template "$CONTAINER")
+    MY_NETWORK= MY_IP= MY_MAC= XML_MAC= TEMPLATE_MAC= CUSTOM_PRIMARY=
     if [[ -f $XMLFILE ]]; then
       REBUILD=
       MAIN=
@@ -462,7 +465,6 @@ docker_network_start(){
           REBUILD=1
         fi
       done
-      MY_NETWORK= MY_IP= MY_MAC= XML_MAC= TEMPLATE_MAC= CUSTOM_PRIMARY=
       while read_dom; do
         [[ $ENTITY == Network ]] && MY_NETWORK=$CONTENT
         [[ $ENTITY == MyIP ]] && MY_IP=${CONTENT// /,} && MY_IP=$(echo "$MY_IP" | tr -s "," ";")
