@@ -76,7 +76,7 @@ def build(pr, text=None, binary=None, modes=None):
                    cwd=work, check=True, capture_output=True)
 
 
-def run(pr, method):
+def run(pr, method, refused=False):
     """Do what Unraid's plugin manager does with the .plg, and return its output."""
     output = ''
     for element in ET.parse(f'/work/{pr}/webgui-pr-{pr}.plg').getroot().iter('FILE'):
@@ -89,7 +89,11 @@ def run(pr, method):
             result = subprocess.run(['/bin/bash'], input=element.find('INLINE').text, text=True, capture_output=True)
             output += result.stdout + result.stderr
             if result.returncode:
-                return output + '\nFAILED'
+                if not refused:
+                    sys.exit(f'FAIL {method} of plugin {pr}\n{output}')
+                return output
+    if refused:
+        sys.exit(f'FAIL {method} of plugin {pr} was not refused\n{output}')
     return output
 
 
@@ -150,10 +154,16 @@ def inside():
     check('removing both restores the release files', live(), expected(stock))
 
     build(3, {'a.js': (edit(TAG, 'line 20', 'other base'), edit(TAG, 'line 20', 'conflict'))})
-    check('a conflicting plugin is refused', 'FAILED' in run(3, 'install'), True)
+    check('a conflicting plugin is refused', 'do not apply cleanly' in run(3, 'install', refused=True), True)
     check('a refused plugin changes nothing', live(), expected(stock))
     run(3, 'remove')
     check('removing a refused plugin changes nothing', live(), expected(stock))
+
+    # A directory in the way makes the copy fail, as a full RAM disk would.
+    (STATE / 'copying' / 'run').mkdir(parents=True)
+    Path(STATE, 'copying', 'a.js').mkdir()
+    check('a failed save stops the install', 'could not save' in run(1, 'install', refused=True), True)
+    check('a failed save changes nothing', live(), expected(stock))
 
     # A plugin from before this change: originals from the tag, binary backup on the flash drive.
     reset(); ship(stock); build(1, text, {'logo.png': b'\0two'}, {'run': 0o755})

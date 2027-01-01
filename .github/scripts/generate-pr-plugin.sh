@@ -15,8 +15,8 @@ IFS=$'\n\t'
 # whole-file replace, guarded so two plugins never fight over the same binary.
 #
 # Before the first PR plugin changes a file, install saves the server's own copy.
-# Update and removal restore that copy, never one built from a git tag: a release
-# can ship a file that differs from its public tag.
+# Update and removal restore that copy, never one built from a git tag: the newest
+# public tag can be older than the release that the server runs.
 
 VERSION=$1
 PR_NUMBER=$2
@@ -56,7 +56,8 @@ ACTIVE="$STATE/active"   # one marker per PR plugin applied since boot
 save_original() {
     [ -e "$STATE/orig/$1" ] || [ -e "$STATE/absent/$1" ] && return 0
     if [ -e "/$1" ]; then
-        mkdir -p "$(dirname "$STATE/orig/$1")" && cp -p "/$1" "$STATE/orig/$1"
+        # Move a finished copy into place, so a failed one is never restored.
+        mkdir -p "$(dirname "$STATE/orig/$1")" && cp -p "/$1" "$STATE/copying" && mv "$STATE/copying" "$STATE/orig/$1"
     else
         mkdir -p "$(dirname "$STATE/absent/$1")" && : > "$STATE/absent/$1"
     fi
@@ -265,7 +266,8 @@ if [ -s "$PAYLOAD/pr.patch" ]; then
     rm -f /tmp/pr_patch_check.txt
     echo "Applying patch..."
     while IFS= read -r sys; do
-        [ -n "$sys" ] && save_original "$sys"
+        [ -n "$sys" ] || continue
+        save_original "$sys" || { echo "❌ Install aborted: could not save /$sys."; exit 1; }
     done < "$PAYLOAD/text_files.txt"
     cp -f "$PAYLOAD/text_files.txt" "$PLUGIN_DIR/text_files.txt"
     cp -f "$PAYLOAD/pr.patch" "$PATCH_APPLIED"
@@ -295,7 +297,7 @@ if [ -s "$PAYLOAD/binary_files.txt" ]; then
     while IFS= read -r sys; do
         [ -n "$sys" ] || continue
         SYS="/$sys"
-        save_original "$sys"
+        save_original "$sys" || { echo "❌ Install aborted: could not save /$sys."; exit 1; }
         echo "$SYS|" >> "$MANIFEST"   # the guard above reads this file
         mkdir -p "$(dirname "$SYS")"
         cp -f "$PAYLOAD/binary/$sys" "$SYS"
