@@ -693,7 +693,7 @@ case 'disk-create':
 	$size = str_replace(["KB","MB","GB","TB","PB", " ", ","], ["K","M","G","T","P", "", ""], strtoupper($request['size']));
 	$dir = dirname($disk);
 	#if (!is_dir($dir)) mkdir($dir);
-	if (!is_dir($dir)) my_mkdir($dir);
+	if (!is_dir($dir)) vm_mkdir($dir);
 	// determine the actual disk if user share is being used
 	$dir = transpose_user_path($dir);
 	$strLastLine = exec("qemu-img create -q -f ".escapeshellarg($driver)." ".escapeshellarg($disk)." ".escapeshellarg($size)." 2>&1", $out, $status);

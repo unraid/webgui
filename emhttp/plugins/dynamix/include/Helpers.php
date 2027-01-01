@@ -410,7 +410,9 @@ function delete_file(...$file) {
   array_map('unlink', array_filter($file,'file_exists'));
 }
 
-function my_mkdir($dirname, $permissions=0777, $recursive=false, $own="nobody", $grp="users") {
+// $fsmode: "auto" creates a ZFS dataset or Btrfs subvolume when the parent supports it,
+// "directory" always creates a plain directory (honours umask, like any non-ZFS parent).
+function my_mkdir($dirname, $permissions=0777, $recursive=false, $own="nobody", $grp="users", $fsmode="auto") {
   write_logging("Check if dir exists\n");
   if (is_dir($dirname)) {write_logging("Dir exists\n"); return(false);}
   write_logging("Dir does not exist\n");
@@ -432,6 +434,8 @@ function my_mkdir($dirname, $permissions=0777, $recursive=false, $own="nobody", 
     }
   }
   $fstype = trim(shell_exec("stat -f -c '%T' ".escapeshellarg($parent)));
+  // "directory" performs a plain mkdir().
+  if ($fsmode === 'directory') $fstype = 'plain-directory';
   $rtncode = false;
   write_logging("fstype:$fstype parent $parent dir name $dirname\n");
   switch ($fstype) {

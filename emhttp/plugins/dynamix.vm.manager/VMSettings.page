@@ -185,6 +185,14 @@ _(Default VM storage path)_:
 
 :vms_libvirt_storage_help:
 
+_(Create new VM directories as)_:
+: <select id="vmdirmode" name="VMDIRMODE">
+  <?=mk_option($domain_cfg['VMDIRMODE'], 'auto', _('Automatic (ZFS dataset / Btrfs subvolume when supported)'))?>
+  <?=mk_option($domain_cfg['VMDIRMODE'], 'directory', _('Plain directory (QEMU snapshots only)'))?>
+  </select>
+
+:vms_vmdirmode_help:
+
 _(Default ISO storage path)_:
 : <input type="text" id="mediadir" name="MEDIADIR" autocomplete="off" spellcheck="false" data-pickfolders="true" data-pickfilter="HIDE_FILES_FILTER" data-pickroot="<?=is_dir('/mnt/user') ? '/mnt/user' : '/mnt'?>" value="<?=htmlspecialchars($domain_cfg['MEDIADIR'])?>" placeholder="_(Click to Select)_" pattern="^[^'\\]*/$">
 <?if (!$started):?>

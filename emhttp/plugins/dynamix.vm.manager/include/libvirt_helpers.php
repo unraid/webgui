@@ -731,6 +731,10 @@ class Array2XML {
 	if (empty($domain_cfg['VMSTORAGEMODE'])) {
 		$domain_cfg['VMSTORAGEMODE'] = "auto";
 	}
+	if (!isset($domain_cfg['VMDIRMODE']) ||
+	    !in_array(strtolower(trim((string)$domain_cfg['VMDIRMODE'])), ['auto', 'directory'], true)) {
+		$domain_cfg['VMDIRMODE'] = "auto";
+	}
 	if (!empty($domain_cfg['DOMAINDIR'])) {
 		$domain_cfg['DOMAINDIR'] = rtrim($domain_cfg['DOMAINDIR'], '/').'/';
 	}
@@ -1836,7 +1840,7 @@ class Array2XML {
 		}
 		}
 		if (!is_dir($clonedir)) {
-			my_mkdir($clonedir,0777,true);
+			vm_mkdir($clonedir,0777,true);
 			if (!is_dir($clonedir)) {
 				write("addLog\0".htmlspecialchars(_("Unable to create clone directory")));
 				return false;
@@ -2104,6 +2108,7 @@ class Array2XML {
 		if ($snapshotname == "--generate") $name= "S".date("YmdHis"); else $name=$snapshotname;
 		$snapshotdesc = $snapshotdescinput !== "" ? " --description ".escapeshellarg($snapshotdescinput) : "";
 
+		$zfsDatasets = [];
 		foreach($disks as $disk)   {
 			$file = $disk["file"];
 			$pathinfo =  pathinfo($file);
@@ -2113,6 +2118,13 @@ class Array2XML {
 			} else {
 				$storagelocation = trim(shell_exec("getfattr --absolute-names --only-values -n system.LOCATION ".escapeshellarg($file)." 2>/dev/null"));
 				$dirpath= str_replace('/mnt/user/', "/mnt/$storagelocation/", $dirpath);
+			}
+			if ($method === "ZFS") {
+				// Refuse before any snapshot preparation: a plain directory inside
+				// the share would snapshot every VM on that dataset.
+				$dataset = vm_zfs_dataset_for_dir($dirpath);
+				if ($dataset === false) return ['error' => _('ZFS snapshots require each VM disk directory to be its own ZFS dataset')];
+				$zfsDatasets[$dataset] = true;
 			}
 			$filenew = $dirpath.'/'.$pathinfo["filename"].'.'.$name.'qcow2';
 			switch ($method) {
@@ -2125,6 +2137,10 @@ class Array2XML {
 			}
 			$capacity = $capacity + $disk["capacity"];
 		}
+		if ($method === "ZFS" && count($zfsDatasets) !== 1) {
+			return ['error' => _('ZFS snapshots require all VM disks to share one ZFS dataset')];
+		}
+		$zfsdataset = $method === "ZFS" ? (string)array_key_first($zfsDatasets) : '';
 
 		#get memory
 		$mem = $lv->domain_get_memory_stats($vm);
@@ -2190,9 +2206,6 @@ class Array2XML {
 				if ($return !== 0) return $failZfsSnapshot(_("Unable to prepare VM snapshot"));
 				$preparedSnapshot = true;
 			}
-			$datasets = [];
-			exec("zfs list -H -o name ".escapeshellarg($dirpath)." 2>&1", $datasets, $return);
-			$zfsdataset = $return === 0 ? trim($datasets[0] ?? '') : '';
 			$snapshot = $zfsdataset."@".$name;
 			if ($zfsdataset === '' || strlen($snapshot) > 255) {
 				return $failZfsSnapshot(_("Unable to resolve ZFS snapshot dataset"));
@@ -2236,6 +2249,12 @@ class Array2XML {
 		#$disks =$lv->get_disk_stats($vm);
 		$snapstate = $snapslist[$snap]['state'];
 		$method = $snapslist[$snap]['method'];
+
+		// Refuse before the VM is shut down: never roll back a share dataset
+		// because a VM directory is only a plain directory inside it.
+		if ($method === "ZFS" && vm_zfs_dataset_for_dir($snapslist[$snap]['primarypath'] ?? '') === false) {
+			return ['error' => _('Unable to resolve ZFS snapshot dataset')];
+		}
 
 		#VM must be shutdown.
 		$res = $lv->get_domain_by_name($vm);
@@ -2327,10 +2346,12 @@ class Array2XML {
 			}
 			if ($oldmethod == "ZFS") {
 			# Rollback ZFS Snapshot
-			$zfsdataset = trim(shell_exec("zfs list -H -o name -r ".escapeshellarg(transpose_user_path($primarypath))));
-			$fssnapcmd = "zfs destroy ".escapeshellarg($zfsdataset."@".$name);
-			if (!$dryrun) shell_exec($fssnapcmd); else echo "old $fssnapcmd\n";
-			if ($logging) qemu_log($vm,"old $fssnapcmd");
+			$zfsdataset = vm_zfs_dataset_for_dir($primarypath, false, 1);
+			if ($zfsdataset !== false) {
+				$fssnapcmd = "zfs destroy ".escapeshellarg($zfsdataset."@".$name);
+				if (!$dryrun) shell_exec($fssnapcmd); else echo "old $fssnapcmd\n";
+				if ($logging) qemu_log($vm,"old $fssnapcmd");
+			}
 			}
 
 			#Delete Metadata
@@ -2350,7 +2371,8 @@ class Array2XML {
 		if ($method == "ZFS") {
 			if (!isset($primarypath)) $primarypath = $snapslist[$snap]['primarypath'];
 
-			$zfsdataset = trim(shell_exec("zfs list -H -o name -r ".escapeshellarg(transpose_user_path($primarypath))));
+			$zfsdataset = vm_zfs_dataset_for_dir($primarypath);
+			if ($zfsdataset === false) return ['error' => _('Unable to resolve ZFS snapshot dataset')];
 			if ($dryrun) {
 				var_dump(transpose_user_path($primarypath));
 			}
@@ -2469,10 +2491,10 @@ class Array2XML {
 			if (!is_string($primarypath) || $primarypath === '' || !is_dir($primarypath)) return ['error' => 'Unable to resolve ZFS snapshot directory'];
 			$primarypath = realpath(transpose_user_path($primarypath));
 			if ($primarypath === false) return ['error' => 'Unable to resolve ZFS snapshot directory'];
-			$datasets = [];
-			exec('zfs list -H -o name '.escapeshellarg($primarypath).' 2>&1', $datasets, $status);
-			$dataset = $status === 0 && count($datasets) === 1 ? trim($datasets[0]) : '';
-			if ($dataset === '') return ['error' => 'Unable to resolve ZFS snapshot dataset'];
+			// Loose mode: legacy snapshots were taken on the share dataset and
+			// must stay removable. The pool root is still refused.
+			$dataset = vm_zfs_dataset_for_dir($primarypath, false, 1);
+			if ($dataset === false) return ['error' => 'Unable to resolve ZFS snapshot dataset'];
 			$snapshot = $dataset.'@'.$snap;
 			$snapshots = [];
 			exec('zfs list -H -t snapshot -o name -r '.escapeshellarg($dataset).' 2>&1', $snapshots, $status);
@@ -3163,6 +3185,51 @@ function check_zfs_name($zfsname, $storage="default") {
 function get_storage_fstype($storage="default") {
 	$storage = vm_manager_storage_path($storage);
 	return $storage === false ? false : vm_manager_filesystem_type($storage);
+}
+
+// "auto" keeps the historical behavior (ZFS dataset / Btrfs subvolume when the
+// parent supports it); "directory" always creates a plain directory.
+function vm_dir_mode() {
+	global $domain_cfg;
+	$mode = is_array($domain_cfg) ? ($domain_cfg['VMDIRMODE'] ?? 'auto') : 'auto';
+	$mode = is_string($mode) ? strtolower(trim($mode)) : 'auto';
+	return $mode === 'directory' ? 'directory' : 'auto';
+}
+
+function vm_mkdir($dirname, $permissions=0777, $recursive=false, $own="nobody", $grp="users") {
+	return my_mkdir($dirname, $permissions, $recursive, $own, $grp, vm_dir_mode());
+}
+
+/**
+ * Resolve $dir to its ZFS dataset.
+ *
+ * @param string $dir
+ * @param bool   $require_mountpoint  $dir must itself be the dataset mountpoint
+ * @param int    $minimum_depth       dataset depth (pool root = 0, share root = 1)
+ * @return string|false
+ */
+function vm_zfs_dataset_for_dir($dir, $require_mountpoint = true, $minimum_depth = 2) {
+	if (!is_string($dir) || $dir === '') return false;
+	$dir = transpose_user_path($dir); // /mnt/user is FUSE and not a ZFS filesystem
+	if (!is_dir($dir) || vm_manager_filesystem_type($dir) !== 'zfs') return false;
+	$real = realpath($dir);
+	if ($real === false) return false;
+
+	$rows = [];
+	exec('zfs list -H -o name,mountpoint '.escapeshellarg($real).' 2>/dev/null', $rows, $status);
+	if ($status !== 0 || count($rows) !== 1) return false;
+
+	[$dataset, $mountpoint] = array_pad(explode("\t", $rows[0], 2), 2, '');
+	if ($dataset === '' || substr_count($dataset, '/') < $minimum_depth) return false; // pool/share root
+
+	$mountReal = $mountpoint !== '' ? realpath($mountpoint) : false;
+	if ($mountReal === false) return false;
+	if ($require_mountpoint) {
+		if ($mountReal !== $real) return false; // directory only lives inside a dataset
+	} elseif ($real !== $mountReal && strpos($real, rtrim($mountReal, '/').'/') !== 0) {
+		return false;
+	}
+	return $dataset;
 }
 
 function getFilesystemAndReflinkMode(string $filePath): array {
