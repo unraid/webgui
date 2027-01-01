@@ -29,6 +29,15 @@ stays mounted, and Done, View Container Log, and template preview still work.
 node tests/docker-install-progress.cjs
 ```
 
+`docker-rebuild-dialog.cjs` uses Playwright Chromium with the real dialog library.
+It checks that a failed Rebuild All shows its error, and that closing the error
+restores scrolling and keyboard control. `docker-rebuild-all.cjs` covers the
+request and page state with a stand-in dialog.
+
+```sh
+node tests/docker-rebuild-dialog.cjs
+```
+
 ## Docker host access
 
 Run `python3 tests/docker-host-access.py` with Bash 4 or later on `PATH`.

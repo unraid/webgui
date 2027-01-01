@@ -40,7 +40,7 @@ function runRebuild(outcome, confirmed = true) {
   }
   swal.close = () => { calls.closes++; };
   vm.runInNewContext(source + '\nrebuildAll();', {
-    $, _:value => value, swal,
+    $, _:value => value, swal, setTimeout:callback => callback(),
     docker:[{name:'demo',update:2},{name:'unchanged',update:0}],
     loadlist(...args) { calls.refresh.push(args); }
   });

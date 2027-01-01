@@ -205,13 +205,17 @@ function rebuildAll() {
     }).fail(function(xhr){
       failed = true;
       var errors = xhr.responseJSON && xhr.responseJSON.errors;
+      // Close first to restore the page's key handler. Both dialogs share one element,
+      // so open the error only after the fade-out has hidden it.
       swal.close();
-      swal({
-        title:_('Rebuild failed'),
-        text:Array.isArray(errors) && errors.length ? errors.join('\n') : _('Could not rebuild one or more containers.'),
-        type:'error',
-        html:false
-      });
+      setTimeout(function(){
+        swal({
+          title:_('Rebuild failed'),
+          text:Array.isArray(errors) && errors.length ? errors.join('\n') : _('Could not rebuild one or more containers.'),
+          type:'error',
+          html:false
+        });
+      },300);
     }).always(function(){
       buttons.prop('disabled',false);
       spinner.stop(true,true).hide();
