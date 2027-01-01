@@ -128,6 +128,7 @@ jobs:
           #   build/pr.patch          unified diff of all changed TEXT files (system-relative paths)
           #   build/binary/<path>     whole copies of changed BINARY files (cannot be diffed)
           #   build/binary_files.txt  list of binary paths (system-relative)
+          # It holds no originals: the plugin saves the server's own files.
           # The plugin applies pr.patch with `patch` so multiple PR plugins can
           # stack on the same file; binaries fall back to whole-file replace.
           mkdir -p build old new
@@ -186,11 +187,6 @@ jobs:
           if [ "$has_text" -eq 1 ]; then
             diff -ruN old new > build/pr.patch || [ $? -eq 1 ]
             echo "pr.patch hunks: $(grep -c '^@@' build/pr.patch || echo 0)"
-            # Ship the base (original) version of each text file so removal can
-            # rebuild deterministically: restore originals + re-apply the other
-            # still-installed PR plugins' patches.
-            mkdir -p build/orig
-            cp -a old/. build/orig/ 2>/dev/null || true
           fi
 
           # Record the intended mode of every changed file. Unified diffs carry

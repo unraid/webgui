@@ -29,6 +29,13 @@ stays mounted, and Done, View Container Log, and template preview still work.
 node tests/docker-install-progress.cjs
 ```
 
+## PR test plugins
+
+Run `python3 tests/pr-plugin-restore.py` with Docker. It builds PR test plugins
+with the real generator and runs their scripts in a disposable container. It
+checks that install, reboot, update and removal keep the server's own files, also
+when two plugins change the same file.
+
 ## Docker host access
 
 Run `python3 tests/docker-host-access.py` with Bash 4 or later on `PATH`.
