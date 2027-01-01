@@ -1769,6 +1769,16 @@ You must specify an image file for Libvirt. The system will automatically create
 Specify a user share that contains all your VM subdirectories with vdisks
 :end
 
+:vms_vmdirmode_help:
+Choose how VM Manager creates a new VM's disk directory inside the default VM storage path.
+
+**Automatic** when the parent is ZFS, the VM directory becomes its own ZFS dataset; on Btrfs it becomes a subvolume. This enables per-VM ZFS snapshots.
+
+**Plain directory** always creates an ordinary directory. No dataset or subvolume is created, and ZFS snapshots are not available for these VMs; use QEMU snapshots instead.
+
+This setting only affects directories created after it is changed. Existing VM directories are never converted and existing disks are not moved.
+:end
+
 :vms_libvirt_iso_storage_help:
 Specify a user share that contains all your installation media for operating systems
 :end

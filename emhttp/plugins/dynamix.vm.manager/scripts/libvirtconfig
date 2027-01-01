@@ -22,7 +22,8 @@ $cfg_defaults = [
   "MEDIADIR" => "/mnt/user/isos/",
   "VIRTIOISO" => "",
   "BRNAME" => "br0",
-  "VMSTORAGEMODE" => "auto"
+  "VMSTORAGEMODE" => "auto",
+  "VMDIRMODE" => "auto"
 ];
 
 $cfg_new = $cfg_defaults;

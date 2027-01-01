@@ -159,7 +159,7 @@ class Libvirt {
 				// create folder if needed
 				if (!is_dir($strImgFolder)) {
 					#mkdir($strImgFolder, 0777, true);
-					my_mkdir($strImgFolder, 0777, true);
+					vm_mkdir($strImgFolder, 0777, true);
 					#chown($strImgFolder, 'nobody');
 					#chgrp($strImgFolder, 'users');
 				}
@@ -171,7 +171,7 @@ class Libvirt {
 				// create parent folder if needed
 				if (!is_dir($path_parts['dirname'])) {
 					#mkdir($path_parts['dirname'], 0777, true);
-					my_mkdir($path_parts['dirname'], 0777, true);
+					vm_mkdir($path_parts['dirname'], 0777, true);
 					#chown($path_parts['dirname'], 'nobody');
 					#chgrp($path_parts['dirname'], 'users');
 				}
@@ -193,7 +193,7 @@ class Libvirt {
 					$strImgRawLocationParent = dirname($strImgRawLocationPath);
 					if (!is_dir($strImgRawLocationParent)) {
 						#mkdir($strImgRawLocationParent, 0777, true);
-						my_mkdir($strImgRawLocationParent, 0777, true);
+						vm_mkdir($strImgRawLocationParent, 0777, true);
 						#chown($strImgRawLocationParent, 'nobody');
 						#chgrp($strImgRawLocationParent, 'users');
 					}
@@ -1330,14 +1330,21 @@ class Libvirt {
 	function get_disk_fstype($domain) {
 		$dom = $this->get_domain_object($domain);
 		$tmp = $this->get_disk_stats($dom);
-		$dirname = transpose_user_path($tmp[0]['file']);
-		$pathinfo = pathinfo($dirname);
-		$parent = $pathinfo["dirname"];
-		$fstype = strtoupper(trim(shell_exec(" stat -f -c '%T' $parent")));
-		if ($fstype != "ZFS") $fstype = "QEMU";
-		#if ($fstype != "ZFS" && $fstype != "BTRFS") $fstype = "QEMU";
-		unset($tmp);
-		return $fstype;
+		if (empty($tmp)) return "QEMU";
+		$dataset = null;
+		foreach ($tmp as $disk) {
+			$file = $disk['file'] ?? '';
+			if ($file === '') return "QEMU";
+			$parent = dirname(transpose_user_path($file));
+			$fstype = strtoupper(trim(shell_exec("stat -f -c '%T' ".escapeshellarg($parent))));
+			if ($fstype !== "ZFS") return "QEMU";
+			// Only a per-VM dataset mountpoint is safe to snapshot from the UI.
+			$resolved = vm_zfs_dataset_for_dir($parent);
+			if ($resolved === false) return "QEMU";
+			if ($dataset !== null && $resolved !== $dataset) return "QEMU";
+			$dataset = $resolved;
+		}
+		return "ZFS";
 	}
 
 	function format_size($value, $decimals, $unit='?') {
