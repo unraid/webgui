@@ -286,14 +286,21 @@ class DockerTemplates {
 		return null;
 	}
 
-	public function getUserTemplate($Container) {
+	public function getUserTemplate($Container, $requireUnique=false) {
+		$match = false;
 		foreach ($this->getTemplates('user') as $file) {
 			$doc = new DOMDocument('1.0', 'utf-8');
-			$doc->load($file['path']);
+			$contents = @file_get_contents($file['path']);
+			if ($contents === false || $contents === '' || !@$doc->loadXML($contents)) continue;
 			$Name = $doc->getElementsByTagName('Name')->item(0)->nodeValue??'';
-			if ($Name==$Container) return $file['path'];
+			if ($Name !== (string)$Container) continue;
+			if (!$requireUnique) return $file['path'];
+			if ($match !== false) {
+				throw new DockerTemplateSelectionException($Container.': '._('Multiple saved templates match this container. Keep only the intended template before updating or rebuilding.'));
+			}
+			$match = $file['path'];
 		}
-		return false;
+		return $match;
 	}
 
 	private function getControlURL(&$ct, $myIP, $WebUI) {
@@ -821,6 +828,8 @@ class DockerUpdate{
 ##       DOCKERCLIENT CLASS       ##
 ####################################
 
+class DockerSocketException extends RuntimeException {}
+
 class DockerClient {
 	private static $containersCache = null;
 	private static $imagesCache = null;
@@ -834,6 +843,8 @@ class DockerClient {
 		'409' => 'Image can not be deleted, in use by other container(s)',
 		'500' => 'Server error'
 	];
+
+	public function __construct(private bool $throwOnSocketError = false) {}
 
 	private function extractID($object) {
 		return substr(str_replace('sha256:', '', $object), 0, 12);
@@ -875,8 +886,9 @@ class DockerClient {
 
 	public function getDockerJSON($url, $method='GET', &$code=null, $callback=null, $unchunk=false, $headers=null) {
 		$api = ''; // latest API version. See https://docs.docker.com/develop/sdk/#api-version-matrix
-		$fp = stream_socket_client('unix:///var/run/docker.sock', $errno, $errstr);
+		$fp = @stream_socket_client('unix:///var/run/docker.sock', $errno, $errstr);
 		if ($fp === false) {
+			if ($this->throwOnSocketError) throw new DockerSocketException(_('Could not connect to Docker').": [$errno] $errstr");
 			echo "Couldn't create socket: [$errno] $errstr";
 			return [];
 		}

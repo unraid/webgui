@@ -119,23 +119,23 @@ function LockButton() {
   }
 }
 // Don't poll unless the page is actually open
-function scheduleNextLoad(delay) {
+function scheduleNextLoad(delay, skipRebuild) {
+  var reload = function() {loadlist(false,skipRebuild);};
   if (typeof document.hidden !== 'undefined' && document.hidden) {
     var onVisible = function() {
       if (document.hidden) return;
       document.removeEventListener('visibilitychange', onVisible);
-      loadlist();
+      reload();
     };
     document.addEventListener('visibilitychange', onVisible);
     return;
   }
-  setTimeout(loadlist, delay);
+  setTimeout(reload, delay);
 }
-function loadlist(init) {
-  timers.docker = setTimeout(function(){$('div.spinner.fixed').show('slow');},500);
-  docker = [];
+function loadlist(init, skipRebuild) {
+  var spinnerTimer = setTimeout(function(){$('div.spinner.fixed').show('slow');},500);
   $.get('/plugins/dynamix.docker.manager/include/DockerContainers.php',function(d) {
-    clearTimeout(timers.docker);
+    clearTimeout(spinnerTimer);
     var data = d.split(/\0/);
     $(".TS_tooltip").tooltipster("destroy");
     $('#docker_list').html(data[0]);
@@ -154,6 +154,7 @@ function loadlist(init) {
         instance.content(TScontent);
       }
     });
+    docker = [];
     (new Function(data[1]))();
     $('.iconstatus').each(function(){
       if ($(this).hasClass('stopped')) $('div.'+$(this).prop('id')).hide();
@@ -178,7 +179,7 @@ function loadlist(init) {
     }
     listview();
     $('div.spinner.fixed').hide('slow');
-    if (data[2]==1) {$('#busy').show(); scheduleNextLoad(5000);} else if ($('#busy').is(':visible')) {$('#busy').hide(); scheduleNextLoad(3000);}
+    if (data[2]==1) {$('#busy').show(); scheduleNextLoad(5000,skipRebuild);} else if ($('#busy').is(':visible')) {$('#busy').hide(); scheduleNextLoad(3000,skipRebuild);}
     <?if (_var($display,'resize')):?>
         function resizeTableColumns() { // Handle table header fixed positioning after resize
           $('#docker_containers thead,#docker_containers tbody').removeClass('fixed');
@@ -202,7 +203,10 @@ function loadlist(init) {
         }
     <?endif;?>
     if (!update) $('input#updateAll').prop('disabled',true);
-    if (rebuild) rebuildAll();
+    if (rebuild && !skipRebuild) rebuildAll();
+  }).fail(function(){
+    clearTimeout(spinnerTimer);
+    $('div.spinner.fixed').stop(true,true).hide();
   });
 }
 function contSizes() {
